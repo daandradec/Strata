@@ -115,6 +115,9 @@ def home() -> Path:
 
 
 WIN = os.name == "nt"
+# Local fork: the strict bootstrap profile (--bootstrap-install, terminal/bootstrap_setup.py, docs/BOOTSTRAP.md). Only main() sets these.
+BOOTSTRAP_STRICT = False
+BOOTSTRAP_DATA_DIR = None
 # #214: every Hugging Face file comes from a fixed commit of its repository (the `sha` of
 # https://huggingface.co/api/models/<repo> when this was pinned), so a checkout installs the same files on any
 # day.  Every file has a fixed size and SHA-256 too (REPO_PINS); a revision the repository no longer has stops the
@@ -7689,6 +7692,8 @@ def confirm_risk(msg, explicit, yes, stop, hint=None, question="  Go on anyway?"
     consent when it was asked for explicitly (a flag such as --model or --gpus): --yes alone keeps the stop
     (stop, hint).  Returns when it goes on; the caller says what it does."""
     warn(msg)
+    if BOOTSTRAP_STRICT:                               # local fork: the strict bootstrap never turns a warning into consent
+        fail(stop, hint)
     if yes and explicit:
         return
     if ask(question, ["y", "n"], default, yes) != "y":
@@ -7992,6 +7997,11 @@ def write_config(path: Path, cfg: dict):
     #7012: the folder is made first.  The Terminal's install folder (<data home>/strata/install) is not made by anything
     before the first run config is written (the data folder beside it is), so the very first write failed there."""
     path = Path(path)
+    if BOOTSTRAP_STRICT and BOOTSTRAP_DATA_DIR is not None:    # local fork: journaled + atomic, only the profile's own file
+        import bootstrap_setup
+        bootstrap_setup.write_generated(ROOT, BOOTSTRAP_DATA_DIR, path, json.dumps(cfg, indent=1).encode("utf-8"))
+        _RUN_CONFIGS.append(path)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
@@ -8335,7 +8345,7 @@ def write_setup_config(cfg_path: Path, cfg: dict, source: Path | None = None, ex
     if "images" in cfg and cfg["images"] is None:      # --images no (or not downloaded): no image section
         cfg.pop("images")
     bak = None
-    if cfg_path.is_file() and old != cfg:
+    if cfg_path.is_file() and old != cfg and not BOOTSTRAP_STRICT:     # local fork: the strict bootstrap leaves no .bak behind
         bak = cfg_path.with_name(cfg_path.name + ".bak")
         try:
             shutil.copyfile(cfg_path, bak)
@@ -9866,8 +9876,13 @@ def write_run_script(model, cfg_path, port, open_browser=True):
     home().mkdir(parents=True, exist_ok=True)           # #7012: the Terminal's install folder may not exist yet
     if WIN:
         script = home() / f"run-{model.lower()}.bat"
-        script.write_bytes(("@echo off\r\ntitle Strata " + model + "\r\ncd /d \"" + str(ROOT) + "\"\r\n" +
-                            " ".join(f'"{x}"' for x in serve) + "\r\nif errorlevel 1 pause\r\n").encode("utf-8"))
+        text = ("@echo off\r\ntitle Strata " + model + "\r\ncd /d \"" + str(ROOT) + "\"\r\n" +
+                " ".join(f'"{x}"' for x in serve) + "\r\nif errorlevel 1 pause\r\n").encode("utf-8")
+        if BOOTSTRAP_STRICT and BOOTSTRAP_DATA_DIR is not None:    # local fork: journaled + atomic
+            import bootstrap_setup
+            bootstrap_setup.write_generated(ROOT, BOOTSTRAP_DATA_DIR, script, text)
+        else:
+            script.write_bytes(text)
         # bytes, not text: the \r\n is written here, and text mode on Windows would turn each one into \r\r\n (#1939)
     else:
         script = home() / f"run-{model.lower()}.sh"
@@ -14146,6 +14161,8 @@ def fetch_gguf_shards(a, family: str, fam: dict, model: str, shards: list, model
 
 
 def main() -> int:
+    global BOOTSTRAP_STRICT, BOOTSTRAP_DATA_DIR
+    BOOTSTRAP_STRICT, BOOTSTRAP_DATA_DIR = False, None
     try:                                               # the engine programs setup runs start no debugger on a user's machine (strata_control/childenv.py)
         from strata_control.childenv import quiet_crash_env
         quiet_crash_env()
@@ -14177,6 +14194,14 @@ def main() -> int:
         if _peek("--family") in FEED_UNAVAILABLE:
             fail(f"{FEED_UNAVAILABLE[_peek('--family')]['title']} is {FEED_UNAVAILABLE[_peek('--family')]['reason']}")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # Local fork: the strict bootstrap (terminal/bootstrap_setup.py, docs/BOOTSTRAP.md); the choices are bootstrap_setup.MODELS.
+    bootstrap = ap.add_mutually_exclusive_group()
+    bootstrap.add_argument("--bootstrap-check", action="store_true",
+                           help="read-only JSON diagnostic for the conservative Windows Qwen4-35B-A3B/128K bootstrap (needs --data-dir)")
+    bootstrap.add_argument("--bootstrap-install", action="store_true",
+                           help="install that fixed profile without starting, migrating other installs or accepting risks")
+    ap.add_argument("--bootstrap-model", choices=["Balanced", "Compact"],
+                    help="with --bootstrap-check / --bootstrap-install: the Qwen4-35B-A3B build (default: Balanced)")
     ap.add_argument("--family", choices=list(FAMILIES) + list(PREVIEW_FAMILIES) + list(HY4_FAMILIES) + list(INKLING_FAMILIES) + list(LING32_FAMILIES) + list(QWEN4_FAMILIES),
                     help="qwen = Qwen3.8-Flash-Next, swift = Swift 1.5, qwen36 = Qwen3.6-35B-A3B (pictures with --vision, "
                          "several requests at once with --parallel; docs/QWEN36.md), ornith = Ornith-1.5-35B-A3B (the same engine path; Q4_K_M / Q5_K_M / Q6_K / Q8_0), hy4-flash = Tencent Hy4-Flash (SQ-64 / SQ-96 / SQ-128), "
@@ -14373,9 +14398,35 @@ def main() -> int:
                          "sycl = Intel Arc, EXPERIMENTAL: Linux, built from source (docs/INTEL_ARC.md)")
     ap.add_argument("--skip-build", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    if a.bootstrap_model and not (a.bootstrap_check or a.bootstrap_install):
+        ap.error("--bootstrap-model is used only with --bootstrap-check or --bootstrap-install")
+    if a.bootstrap_check or a.bootstrap_install:
+        # Local fork: a fixed profile; any other option could override it, so only these are accepted.
+        allowed = {"--bootstrap-check", "--bootstrap-install", "--bootstrap-model", "--data-dir"}
+        if any(v.startswith("-") and v.split("=", 1)[0] not in allowed for v in sys.argv[1:]):
+            ap.error("bootstrap modes accept only --data-dir and --bootstrap-model; use normal setup for custom profiles")
+        import bootstrap_setup                         # terminal/bootstrap_setup.py: ROOT is on sys.path
+        report = bootstrap_setup.check(sys.modules[__name__], a.data_dir, a.bootstrap_model or bootstrap_setup.DEFAULT_MODEL)
+        if a.bootstrap_check:                          # read-only: nothing below runs
+            print(json.dumps(report))
+            return 0 if report["ok"] else 1
+        if not report["ok"]:
+            fail("; ".join(report["errors"]))
+        # Fail before any write if the config it would replace carries executable hooks or keys.
+        existing = ROOT / bootstrap_setup.generated_names(report["model"])[0]
+        if existing.is_file():
+            try:
+                prior = json.loads(existing.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                fail(f"existing {existing.name} is unreadable; bootstrap did not replace it")
+            if not isinstance(prior, dict) or any(prior.get(k) for k in bootstrap_setup.PRIVATE_KEYS):
+                fail(f"existing {existing.name} has private/executable customizations; use manual setup")
+        bootstrap_setup.apply(sys.modules[__name__], a, report)
+        BOOTSTRAP_STRICT, BOOTSTRAP_DATA_DIR = True, Path(a.data_dir).resolve()
     if a.output == "jsonl":
         jsonl_start()
-    move_over_old_layout()                             # a clone's first run after its pull to the 0.2.16 layout (Q7)
+    if not BOOTSTRAP_STRICT:                           # local fork: the strict bootstrap migrates nothing
+        move_over_old_layout()                         # a clone's first run after its pull to the 0.2.16 layout (Q7)
     if a.update:                                       # Q6: the newest code first (UPDATE.bat / update.sh did the git pull before 0.2.16)
         pulled = update_pull(sys.argv[1:])
         if pulled is not None:
@@ -14483,7 +14534,11 @@ def main() -> int:
     plain_start = bool(have) and not (a.setup or a.model or a.family or a.check or a.no_start or a.update
                                       or a.calibrate or a.rollback_engine or a.data_dir)
     models_dir_given = a.models_dir is not None
-    data, elsewhere = data_folder_in_place() if plain_start else data_folder_for(a)   # the model files
+    if BOOTSTRAP_STRICT:                               # local fork: the given folder only; no scan/move of other installs, no settings write
+        data, elsewhere = BOOTSTRAP_DATA_DIR, []
+        data.mkdir(parents=True, exist_ok=True)
+    else:
+        data, elsewhere = data_folder_in_place() if plain_start else data_folder_for(a)   # the model files
     roots = [data, *elsewhere]
     if a.models_dir is None:
         a.models_dir = str(data / "models")
