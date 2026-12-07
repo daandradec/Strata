@@ -54,3 +54,16 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - L4 Audit facts: upstream/main = v0.2.28, 9,424 commits past base d5ea713; `setup.py`, `serve/`, `src/` removed
   (now `terminal/`, `engine/`, `app/`, `strata launch`). Qwen4 builds: Compact 11.49 GB, Balanced 22.64 GB,
   Ultra 28.08 GB, UD-Q4_K_XL; PLE Q4 11.52 GB / Q8_0 21.76 GB; MTP 0.38 GB. KV 10,560 B/token.
+- L5 Evidence: T1 tag `qwen38-iq3xxs-stable` pushed, backup `E:\Strata-data\backup\strata-0.1.40.3` (1.4 GB). T2 engine
+  0.1.73 (Qwen3.8) + q4-lite 0.1.75.1 (Qwen4). T3 54 GB downloaded (Balanced, Compact, PLE Q8_0, MTP). T6 fork commits
+  cd735d443, 74796ff20 (35 tests OK; native review approved with advisories R1-001/R3-001 fixed; verify: S4-S6 met).
+  T5 Strata-data 908a211 (launchers -Model, 14 tests), bf5f285 (compaction for Qwen4, adapter 35/35); Codex catalog +
+  qwen4-balanced/compact profiles and Gentle Shell provider models added with backups. Tool ac25dd1fa local_compare.py.
+- L6 First speed bench (WSL/Docker holding ~32 GB): Qwen3.8 10.1 tok/s decode (Oct 0.1.40.3 log: 60-75), Balanced 17.3
+  decode / 199 prompt tok/s at 16K, Compact 151 / 3488. Causes from engine logs: Qwen3.8 RAM copy cut to 8.67 GiB
+  ("16.92 GiB available"), PLE Q8 VirtualLock error 1455. User: "Sí, apagá WSL (wsl --shutdown) para las pruebas";
+  WSL + Docker Desktop stopped, 45.2 GiB available; fair re-run `bench/run2.sh` (speed + quality + 100K needle).
+- L7 Fair re-run (45 GiB RAM available): decode Qwen3.8 62.0 / Balanced 14.6 / Compact 161.7 tok/s; 16K prompt
+  3,657 / 175 / 3,752 tok/s; tasks 11/11 / 11/11 / 9/11 (Compact: two code answers do not compile); 111K needle all
+  pass (32 s / 602 s / 34 s). Report docs/qwen4-vs-qwen38.md. Recommendation: keep Qwen3.8 (Balanced does not beat it
+  on this PC); deletion stays the user's decision (S8). Docker Desktop restarted after the run.
