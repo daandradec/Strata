@@ -351,8 +351,36 @@ class BootstrapTests(unittest.TestCase):
             setup.write_config(self.root / "strata-iq3_xxs.json", {"port": 8080})
         self.assertEqual(json.loads((self.root / "strata-iq3_xxs.json").read_text())["port"], 8080)
 
+    def open_journal(self):
+        state = self.data / ".install-state"
+        state.mkdir(exist_ok=True)
+        (state / "pending.json").write_text(json.dumps(dict(protocol=2, fork_dir=str(self.checkout.resolve()),
+                                                           data_dir=str(self.data.resolve()), expected={})))
+
+    def test_malformed_journal_is_refused_as_unexpected_transaction(self):
+        state = self.data / ".install-state"
+        state.mkdir()
+        target = self.root / bootstrap.generated_names("Balanced")[0]
+        base = dict(protocol=2, fork_dir=str(self.checkout.resolve()), data_dir=str(self.data.resolve()))
+        for text in ("{not json", "[]", json.dumps(base), json.dumps({**base, "expected": []})):
+            with self.subTest(text=text):
+                (state / "pending.json").write_text(text)
+                with self.assertRaisesRegex(ValueError, "Unexpected bootstrap transaction"):
+                    bootstrap.write_generated(self.root, self.data, target, b"{}")
+                self.assertFalse(target.exists())
+
+    def test_standalone_strict_install_keeps_a_bak_of_a_replaced_config(self):
+        setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = True, self.data.resolve()
+        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target.write_text('{"port":8081}')
+        with contextlib.redirect_stdout(io.StringIO()):
+            setup.write_setup_config(target, {"port": 38181})
+        self.assertEqual(json.loads(target.with_name(target.name + ".bak").read_text())["port"], 8081)
+        self.assertEqual(json.loads(target.read_text())["port"], 38181)
+
     def test_bootstrap_does_not_dirty_the_legacy_bak_file(self):
         setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = True, self.data.resolve()
+        self.open_journal()                                # the companion keeps its own backups
         target = self.root / bootstrap.generated_names("Balanced")[0]
         target.write_text('{"port":8081}')
         backup = target.with_name(target.name + ".bak")

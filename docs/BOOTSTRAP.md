@@ -78,10 +78,12 @@ The JSON says `transactional_config: true`. When the companion installer has a t
 `<data-dir>\.install-state\pending.json` (protocol 2, `fork_dir` = the checkout, `data_dir` = the data folder),
 the SHA-256 of each generated file is written to that journal **before** the file is replaced atomically. After an
 interruption the companion can tell its own writes from later edits by the user. Only the two generated files of
-the profile, in `terminal\`, can be written this way; a journal of another protocol or checkout is refused.
+the profile, in `terminal\`, can be written this way; a journal of another protocol or checkout, or one that is not
+a valid JSON object with an `expected` object, is refused as an unexpected transaction.
 
-In this mode setup does not write the usual `.bak` copy of the run config; the companion keeps its own backups in
-the data folder. Outside this mode setup's `.bak` and its risk questions work as before.
+While that journal is open, setup does not write the usual `.bak` copy of the run config; the companion keeps its own
+backups in the data folder. A standalone `--bootstrap-install` (no journal) keeps the `.bak` of a config it replaces.
+Outside bootstrap mode setup's `.bak` and its risk questions work as before.
 
 ## Tests
 

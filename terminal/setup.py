@@ -8318,6 +8318,11 @@ def add_custom_fields(cfg: dict) -> None:
         cfg["drafting"] = "auto"                       # the drafter is used while it helps and left off when it does not (hy4_kind: auto means the family's default)
 
 
+def _bootstrap_journal_open() -> bool:
+    import bootstrap_setup
+    return bootstrap_setup.journal_open(BOOTSTRAP_DATA_DIR)
+
+
 def write_setup_config(cfg_path: Path, cfg: dict, source: Path | None = None, explicit: list[str] | None = None, after_carry=None) -> None:
     """#629: setup's run config, written over an earlier one for the same model without losing what the user added
     to it: the keys setup does not write are carried over (carry_over), and the earlier file is kept as
@@ -8345,7 +8350,8 @@ def write_setup_config(cfg_path: Path, cfg: dict, source: Path | None = None, ex
     if "images" in cfg and cfg["images"] is None:      # --images no (or not downloaded): no image section
         cfg.pop("images")
     bak = None
-    if cfg_path.is_file() and old != cfg and not BOOTSTRAP_STRICT:     # local fork: the strict bootstrap leaves no .bak behind
+    # local fork: inside a companion installer transaction (journal open) the companion keeps the backups, so no .bak
+    if cfg_path.is_file() and old != cfg and not (BOOTSTRAP_STRICT and _bootstrap_journal_open()):
         bak = cfg_path.with_name(cfg_path.name + ".bak")
         try:
             shutil.copyfile(cfg_path, bak)

@@ -122,6 +122,12 @@ def atomic(path, content):
             temporary.unlink()
 
 
+def journal_open(data):
+    """True while a companion installer transaction (data/.install-state/pending.json) is open: the companion then
+    keeps its own backups, so setup's .bak is skipped. A standalone strict install keeps the .bak."""
+    return data is not None and (Path(data) / ".install-state" / "pending.json").is_file()
+
+
 def write_generated(root, data, path, content):
     """Journal the intended bytes BEFORE an atomic config replacement.
 
@@ -140,8 +146,12 @@ def write_generated(root, data, path, content):
             info = item.lstat()
             if item.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
                 raise ValueError("Redirected bootstrap journal")
-        record = json.loads(journal.read_text(encoding="utf-8"))
-        if (record.get("protocol") != PROTOCOL or record.get("fork_dir") != str(Path(root).resolve().parent)
+        try:
+            record = json.loads(journal.read_text(encoding="utf-8"))
+        except ValueError:
+            record = None
+        if (not isinstance(record, dict) or not isinstance(record.get("expected"), dict)
+                or record.get("protocol") != PROTOCOL or record.get("fork_dir") != str(Path(root).resolve().parent)
                 or record.get("data_dir") != str(Path(data).resolve())):
             raise ValueError("Unexpected bootstrap transaction")
         record["expected"][path.name] = hashlib.sha256(content).hexdigest()
