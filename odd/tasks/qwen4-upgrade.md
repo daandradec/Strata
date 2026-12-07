@@ -110,3 +110,8 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   (setup --family qwen4-35b-a3b --model UD-Q4_K_XL); installed with vision on CPU; setup updated q4_lite to 0.1.76.
   Clean run: UD 10/11 tasks, agent decode 193.6, prompts 5,149-5,950, 2 clients 118.6, 7.8 GB RAM free loaded; vision
   answered correctly. Report: docs/qwen4-vs-qwen38.md. Keeping or deleting UD is the user's decision.
+- L13 "por ahroa quedemonos con ambos y ambos elegibles en el popup del bat, por otra parte ¿qwen 3.8 que es muy lento
+  obtiene casi la misma calidad contra ud-q4 cierto? evalua y dime si conviene mejor borrarlo ahora que ud-q4 nos da
+  tanta calidad". T15 done (6097126): picker + -Model qwen4-ud in both launchers, Compact kept; 70 tests OK. T16:
+  33 checked answers each: Qwen3.8 32/33, UD 31/33; UD 2.5-3x faster, 7.8 vs 3.3 GB RAM free, vision. Qwen3.8's
+  speed-suite run today was an outlier (35 tok/s; its served requests ran 48-75). Deleting Qwen3.8 is the user's call.
