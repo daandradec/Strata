@@ -188,7 +188,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-tokens", type=int, default=12000)
     ap.add_argument("--needle-tokens", type=int, default=100000)
+    ap.add_argument("--seed", type=int, default=SAMPLING["seed"], help="sampling seed (repeat with other seeds)")
+    ap.add_argument("--no-needle", action="store_true", help="skip the long needle prompt")
     a = ap.parse_args()
+    SAMPLING["seed"] = a.seed
     results = {"label": a.label, "sampling": SAMPLING, "tasks": []}
     for name, prompt, check in TASKS:
         try:
@@ -206,7 +209,7 @@ def main():
         print(f"{name:16} {'PASS' if row['passed'] else 'FAIL'} {row.get('seconds', '-')}s "
               f"{row.get('completion_tokens', '-')} tok", flush=True)
     try:
-        results["needle"] = needle(a.url, a.needle_tokens)
+        results["needle"] = {"skipped": True} if a.no_needle else needle(a.url, a.needle_tokens)
     except Exception as error:
         results["needle"] = {"passed": False, "detail": f"{type(error).__name__}: {error}"[:200]}
     print("needle", json.dumps(results["needle"]), flush=True)
@@ -214,7 +217,7 @@ def main():
     results["total"] = len(results["tasks"])
     Path(a.out).write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{a.label}: {results['passed']}/{results['total']} tasks, needle "
-          f"{'PASS' if results['needle'].get('passed') else 'FAIL'}")
+          f"{'skipped' if results['needle'].get('skipped') else 'PASS' if results['needle'].get('passed') else 'FAIL'}")
     return 0
 
 
