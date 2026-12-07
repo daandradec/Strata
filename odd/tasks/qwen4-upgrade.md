@@ -72,3 +72,27 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   on this PC); deletion stays the user's decision (S8). Docker Desktop restarted after the run.
 - L8 User: "Conservar Qwen3.8 y Compact, borrar Balanced (Recomendado)"; WSL: "No, lo manejo yo"; delivery: "Push de ambas
   ramas + portar el instalador".
+- L9 Pause requested by the user ("pausemos de forma segura ya y mañana seguimos lo que falte"). State at pause:
+  - Fork qwen4-local: commits up to c6854677a; native review of cd735d44..HEAD APPROVED (lineage review-646bb53ea715c3ed,
+    burned); verify T9 S4-S6 met. Advisories (later work): local_compare.py runs model code unsandboxed (document it),
+    Compact apply() leaves low_ram at the parser default, local_compare --out validated only at the end.
+  - Strata-data qwen4-upgrade: commits up to 60597e9 (tests: bootstrap 46, launchers 14, repo 4, compaction 59+1 skip).
+    Native review lineage review-a8536a5432f3defb is in CORRECTION_REQUIRED (budget 200 logical, base main ea06150):
+    R3-001/R4-001/R4-002 CRITICAL - launchers' Set-StrataDefaultContext requires `--max-context`, but Qwen4 Compact
+    configs use `--max-ctx` -> `-Model qwen4-compact` aborts with "Falta --max-context" (both launchers; tests used a
+    fake `--max-context` fixture). Non-blocking: R1-001 Compact verify allows missing host; R3-002 web reuse guard
+    needs health.model; R3-003/R4-003 one profile's InstallError aborts the run (README says only if none passes).
+    Verifier F1 (lean blocker): IQ3_XXS verify requires "host", the hand-made E:\Strata\terminal\strata-iq3_xxs.json
+    has none (server default is 127.0.0.1) -> installer aborts at IQ3 and never tries Compact. A1: launchers' CRLF
+    became LF (.gitattributes). A2: hand-made run-qwen4-35b-a3b-compact.bat passes --open.
+  - Next: (1) continue the review correction (capture correction plan via fresh gentle_review STATUS for lineage
+    review-a8536a5432f3defb, workspaceRoot E:\Strata-data): accept `--max-ctx` in Set-StrataDefaultContext + a cold-start
+    launcher test with a real-shaped Compact config; fix F1 (missing host = 127.0.0.1, per-profile skip) and A1 if in
+    budget; (2) re-review until approved; (3) push qwen4-local and qwen4-upgrade (user approved push).
+  - Nothing is running; Docker Desktop restarted; models on disk: Qwen3.8 IQ3_XXS + Qwen4 Compact (Balanced deleted).
+- L10 Resumed ("retomemos, completa todo hasta terminar"). Strata-data: 6ac78a2 launchers accept --max-ctx (review
+  review-a8536a5432f3defb corrected and APPROVED); 1effb31-equivalent fix: per-profile skip after rollback, missing host
+  = loopback, README; CRLF restored on launchers; review review-acef901fdc56cb35 APPROVED. Added tests for rollback of a
+  failed IQ3 install with Compact still installed and for the all-failed message. Incident: the first cold-start test
+  used an empty fake python.exe and Windows showed "No se puede ejecutar esta aplicacion" dialogs to the user; fixed by
+  copying where.exe as the fake. Tests: bootstrap 50, launchers 15, repository 4, compaction 59+1 skip.
