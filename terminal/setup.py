@@ -14203,11 +14203,12 @@ def main() -> int:
     # Local fork: the strict bootstrap (terminal/bootstrap_setup.py, docs/BOOTSTRAP.md); the choices are bootstrap_setup.MODELS.
     bootstrap = ap.add_mutually_exclusive_group()
     bootstrap.add_argument("--bootstrap-check", action="store_true",
-                           help="read-only JSON diagnostic for the conservative Windows Qwen4-35B-A3B/128K bootstrap (needs --data-dir)")
+                           help="read-only JSON diagnostic for the conservative Windows 128K bootstrap (needs --data-dir)")
     bootstrap.add_argument("--bootstrap-install", action="store_true",
                            help="install that fixed profile without starting, migrating other installs or accepting risks")
-    ap.add_argument("--bootstrap-model", choices=["Balanced", "Compact"],
-                    help="with --bootstrap-check / --bootstrap-install: the Qwen4-35B-A3B build (default: Balanced)")
+    ap.add_argument("--bootstrap-model", choices=["IQ3_XXS", "Compact"],     # None = bootstrap_setup.DEFAULT_MODEL (IQ3_XXS)
+                    help="with --bootstrap-check / --bootstrap-install: IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (default), "
+                         "Compact = Qwen4-35B-A3B Compact")
     ap.add_argument("--family", choices=list(FAMILIES) + list(PREVIEW_FAMILIES) + list(HY4_FAMILIES) + list(INKLING_FAMILIES) + list(LING32_FAMILIES) + list(QWEN4_FAMILIES),
                     help="qwen = Qwen3.8-Flash-Next, swift = Swift 1.5, qwen36 = Qwen3.6-35B-A3B (pictures with --vision, "
                          "several requests at once with --parallel; docs/QWEN36.md), ornith = Ornith-1.5-35B-A3B (the same engine path; Q4_K_M / Q5_K_M / Q6_K / Q8_0), hy4-flash = Tencent Hy4-Flash (SQ-64 / SQ-96 / SQ-128), "

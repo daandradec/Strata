@@ -4,9 +4,10 @@ Used only by setup.py's --bootstrap-check / --bootstrap-install. Normal setup st
 recommendations. Nothing here downloads, installs or writes, except write_generated(), which setup calls for the two
 files a bootstrap install generates.
 
-Protocol 2 (0.2.x layout): Qwen4-35B-A3B, Balanced (default) or Compact, 131072 tokens of context, port 38181 on
-127.0.0.1, pictures off, MTP drafting on, one request at a time. setup.py lives in <checkout>/terminal, so the data
-folder must be a sibling of the checkout, not of terminal/.
+Protocol 2 (0.2.x layout), two profiles: IQ3_XXS (default) = Qwen3.8-Flash-Next IQ3_XXS (family qwen, int8 KV,
+low-RAM mode off), Compact = Qwen4-35B-A3B Compact (MTP drafting on). Both: 131072 tokens of context, port 38181 on
+127.0.0.1, pictures off, one request at a time. setup.py lives in <checkout>/terminal, so the data folder must be a
+sibling of the checkout, not of terminal/.
 """
 from pathlib import Path
 import hashlib
@@ -17,35 +18,47 @@ import platform
 import uuid
 
 PROTOCOL = 2
-FAMILY = "qwen4-35b-a3b"
-MODELS = ("Balanced", "Compact")
-DEFAULT_MODEL = "Balanced"
 CONTEXT = 131072
 PORT = 38181
-MIN_VRAM_GIB = 11.5                       # a 12 GB-class card: Compact fits whole, Balanced streams its experts
-MIN_RAM_GIB = {"Balanced": 48, "Compact": 32}   # pack spill + PLE table + Windows; conservative, not upstream's minimum
-# Download sizes from the model card (strata-engine/Qwen4-35B-A3B-Strata): pack + PLE Q8_0 (worst case) + MTP.
-DOWNLOAD_GB = {"Balanced": 22.64 + 21.76 + 0.38, "Compact": 11.49 + 21.76 + 0.38}
+# family: setup's --family; stem: setup's run tag lowercased (strata-<stem>.json, run-<stem>.bat).
+# min_vram_gib: IQ3_XXS 15.5 = a 16 GB card (measured on a 16 GB RTX 5070 Ti: 62 tok/s at 128K);
+# Compact 11.5 = a 12 GB-class card. RAM: IQ3_XXS uses setup's own MODELS["IQ3_XXS"]["ram_gb"]; Compact 32 GiB
+# (pack spill + PLE table + Windows; conservative, not upstream's minimum).
+PROFILES = {
+    "IQ3_XXS": {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5},
+    "Compact": {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-compact", "min_vram_gib": 11.5, "min_ram_gib": 32,
+                # model card (strata-engine/Qwen4-35B-A3B-Strata): pack + PLE Q8_0 (worst case) + MTP
+                "download_gb": 11.49 + 21.76 + 0.38},
+}
+MODELS = tuple(PROFILES)
+DEFAULT_MODEL = "IQ3_XXS"
 PRIVATE_KEYS = ("before_load", "mcp_servers", "api_key")
 
 
-def stem(model):
-    """The name setup gives this model's run config and start script (strata-<stem>.json, run-<stem>.bat)."""
-    return f"{FAMILY}-{model.lower()}"
+def min_ram_gib(s, model):
+    return PROFILES[model].get("min_ram_gib") or s.MODELS[model]["ram_gb"]
+
+
+def download_gb(s, model):
+    return round(PROFILES[model].get("download_gb") or s.MODELS[model]["download_gb"], 2)
 
 
 def generated_names(model):
-    return (f"strata-{stem(model)}.json", f"run-{stem(model)}.bat")
+    """The names setup gives this profile's run config and start script."""
+    stem = PROFILES[model]["stem"]
+    return (f"strata-{stem}.json", f"run-{stem}.bat")
 
 
 def check(s, directory, model=DEFAULT_MODEL):
     errors = []
     report = {"protocol": PROTOCOL, "transactional_config": True, "ok": False, "errors": errors,
-              "family": FAMILY, "model": model, "context": CONTEXT, "port": PORT}
+              "family": PROFILES[model]["family"] if model in PROFILES else None, "model": model,
+              "context": CONTEXT, "port": PORT}
     if model not in MODELS:
         errors.append(f"The automatic profile installs only {' or '.join(MODELS)}.")
         return report
-    report["download_gb"] = round(DOWNLOAD_GB[model], 2)
+    report["download_gb"] = download_gb(s, model)
+    min_ram, min_vram = min_ram_gib(s, model), PROFILES[model]["min_vram_gib"]
     if os.environ.get("STRATA_SKIP_SHA256") == "1":
         errors.append("STRATA_SKIP_SHA256 disables engine verification; clear it before safe bootstrap.")
         return report
@@ -67,24 +80,24 @@ def check(s, directory, model=DEFAULT_MODEL):
         _, avx2, _ = s.cpu_info()
         page = s.page_file_gb()
         report["ram_gib"] = round(ram, 2) if math.isfinite(ram) else 0
-        if not math.isfinite(ram) or ram < MIN_RAM_GIB[model]:
-            errors.append(f"The automatic {model} profile requires {MIN_RAM_GIB[model]} GiB of physical RAM.")
+        if not math.isfinite(ram) or ram < min_ram:
+            errors.append(f"The automatic {model} profile requires {min_ram} GiB of physical RAM.")
         if not avx2:
             errors.append("The automatic profile requires an AVX2 CPU; experimental builds are not selected.")
         if page is not None and page < 4:
             errors.append("The Windows page file is below 4 GiB; configure it before installing.")
         nvidia = [g for g in s.gpus() if int(g.get("arch", 0)) >= 75
                   and s.gpu_problem(g) is None and s.driver_major(g) >= s.MIN_DRIVER
-                  and math.isfinite(float(g.get("vram_gb", 0))) and g["vram_gb"] >= MIN_VRAM_GIB]
+                  and math.isfinite(float(g.get("vram_gb", 0))) and g["vram_gb"] >= min_vram]
         if nvidia:
             gpu, backend = max(nvidia, key=lambda g: g["vram_gb"]), "cuda"
         else:
             amd = [g for g in s.amd_gpus() if s.amd_problem(g) is None and not g.get("uma")
-                   and math.isfinite(float(g.get("vram_gb", 0))) and g["vram_gb"] >= MIN_VRAM_GIB]
+                   and math.isfinite(float(g.get("vram_gb", 0))) and g["vram_gb"] >= min_vram]
             gpu, backend = (max(amd, key=lambda g: g["vram_gb"]), "hip") if amd else (None, None)
         if gpu is None:
-            errors.append("No supported 12 GB-class discrete GPU/driver was found for the automatic 128K profile. "
-                          "Use manual setup for smaller or experimental configurations.")
+            errors.append(f"No supported discrete GPU/driver with at least {min_vram} GiB of VRAM was found for the "
+                          f"automatic {model} 128K profile. Use manual setup for smaller or experimental configurations.")
         else:
             report.update(backend=backend, gpu=int(gpu["index"]), gpu_name=gpu["name"])
     except Exception as error:
@@ -97,10 +110,15 @@ def apply(s, args, report):
     """Select only this profile; never turn a hardware warning into consent."""
     if not report["ok"]:
         raise ValueError("; ".join(report["errors"]))
-    args.family, args.model, args.context = FAMILY, report["model"], CONTEXT
+    model = report["model"]
+    args.family, args.model, args.context = PROFILES[model]["family"], model, CONTEXT
     args.port, args.host, args.browser = PORT, "127.0.0.1", False
     args.yes = args.setup = args.no_start = True
-    args.vision, args.mtp, args.low_ram = "no", "on", "off"
+    args.vision = "no"
+    if model == "IQ3_XXS":
+        args.kv, args.low_ram = "int8", "off"
+    else:
+        args.mtp = "on"
     args.backend, args.gpu, args.gpus = report["backend"], str(report["gpu"]), None
     args.cuda = "13" if report["backend"] == "cuda" else None
     args.models_dir, args.gguf_dir = str(Path(args.data_dir) / "models"), None

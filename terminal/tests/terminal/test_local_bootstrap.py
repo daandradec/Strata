@@ -6,6 +6,7 @@ its data folder are temporary directories (<base>/Strata/terminal is setup's ROO
 Run: E:\\Strata\\terminal\\.venv\\Scripts\\python.exe -m unittest terminal/tests/terminal/test_local_bootstrap.py -v
 (from E:\\Strata), or the file directly.
 """
+import argparse
 import contextlib
 import hashlib
 import io
@@ -22,7 +23,7 @@ if str(TERMINAL) not in sys.path:
 import setup  # noqa: E402
 import bootstrap_setup as bootstrap  # noqa: E402
 
-GIB_BALANCED = bootstrap.MIN_RAM_GIB["Balanced"]
+IQ3, COMPACT = "IQ3_XXS", "Compact"
 
 
 class BootstrapTests(unittest.TestCase):
@@ -99,7 +100,10 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertTrue(report["ok"], report)
         self.assertEqual((report["protocol"], report["family"], report["model"], report["context"], report["port"]),
-                         (2, "qwen4-35b-a3b", "Balanced", 131072, 38181))
+                         (2, "qwen", "IQ3_XXS", 131072, 38181))
+        self.assertEqual(report["download_gb"], setup.MODELS["IQ3_XXS"]["download_gb"])
+        self.assertEqual(set(report), {"protocol", "transactional_config", "ok", "errors", "family", "model", "context",
+                                       "port", "download_gb", "data_dir", "ram_gib", "backend", "gpu", "gpu_name"})
         self.assertEqual(report["backend"], "cuda")
         self.assertEqual(before, self.snapshot())
 
@@ -107,7 +111,15 @@ class BootstrapTests(unittest.TestCase):
         with self.forbid_side_effects():
             code, output = self.main("--bootstrap-check", "--bootstrap-model", "Compact", "--data-dir", str(self.data))
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(output)["model"], "Compact")
+        report = json.loads(output)
+        self.assertEqual((report["family"], report["model"], report["context"], report["port"]),
+                         ("qwen4-35b-a3b", "Compact", 131072, 38181))
+        self.assertEqual(report["download_gb"], round(11.49 + 21.76 + 0.38, 2))
+
+    def test_profiles_and_default(self):
+        self.assertEqual(bootstrap.MODELS, ("IQ3_XXS", "Compact"))
+        self.assertEqual(bootstrap.DEFAULT_MODEL, "IQ3_XXS")
+        self.assertEqual(bootstrap.PROTOCOL, 2)
 
     def test_missing_target_is_not_created(self):
         target = self.base / "missing"
@@ -126,23 +138,42 @@ class BootstrapTests(unittest.TestCase):
             with self.subTest(directory=directory):
                 self.assertFalse(self.check(directory=directory)["ok"])
 
-    def test_ram_thresholds_per_model(self):
-        self.assertTrue(self.check("Balanced")["ok"])                  # 64 GiB
-        setup.ram_gb.return_value = 32
+    def test_hardware_matrix_per_profile(self):
+        # (RAM GiB, VRAM GiB) -> (IQ3_XXS passes, Compact passes)
+        for ram, vram, iq3_ok, compact_ok in ((64, 16, True, True), (64, 12, False, True),
+                                              (48, 16, False, True), (16, 16, False, False)):
+            setup.ram_gb.return_value, self.gpu["vram_gb"] = ram, vram
+            with self.subTest(ram=ram, vram=vram):
+                self.assertEqual(self.check(IQ3)["ok"], iq3_ok)
+                self.assertEqual(self.check(COMPACT)["ok"], compact_ok)
+
+    def test_threshold_errors_name_the_model_and_threshold(self):
+        setup.ram_gb.return_value = 48
         code, output = self.main("--bootstrap-check", "--data-dir", str(self.data))
         self.assertEqual(code, 1)
-        self.assertIn(f"{GIB_BALANCED} GiB of physical RAM", json.loads(output)["errors"][0])
-        self.assertTrue(self.check("Compact")["ok"])                   # 32 GiB is enough for Compact
+        self.assertEqual(json.loads(output)["errors"],
+                         ["The automatic IQ3_XXS profile requires 60 GiB of physical RAM."])
+        self.assertEqual(setup.MODELS["IQ3_XXS"]["ram_gb"], 60)
         setup.ram_gb.return_value = 16
-        self.assertFalse(self.check("Compact")["ok"])
+        self.assertEqual(self.check(COMPACT)["errors"], ["The automatic Compact profile requires 32 GiB of physical RAM."])
+        setup.ram_gb.return_value, self.gpu["vram_gb"] = 64, 12
+        error = self.check(IQ3)["errors"][0]
+        self.assertIn("IQ3_XXS", error)
+        self.assertIn("15.5 GiB", error)
+        self.gpu["vram_gb"] = 8
+        error = self.check(COMPACT)["errors"][0]
+        self.assertIn("Compact", error)
+        self.assertIn("11.5 GiB", error)
 
     def test_gpu_threshold_does_not_silently_reduce_context(self):
         self.assertTrue(self.check()["ok"])                            # 16 GiB
         self.gpu["vram_gb"] = 8
-        report = self.check()
-        self.assertFalse(report["ok"])
-        self.assertEqual(report["context"], 131072)
-        self.assertIn("12 GB-class", report["errors"][0])
+        for model in bootstrap.MODELS:
+            with self.subTest(model=model):
+                report = self.check(model)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["context"], 131072)
+                self.assertIn("GiB of VRAM", report["errors"][0])
 
     def test_old_driver_or_experimental_gpu_is_refused(self):
         for updates in (dict(driver="500.0"), dict(arch="60")):
@@ -182,7 +213,9 @@ class BootstrapTests(unittest.TestCase):
         setup.gpus.assert_not_called()
 
     def test_unknown_model_is_refused_by_check(self):
-        self.assertFalse(self.check("Ultra")["ok"])
+        for model in ("Ultra", "Balanced"):
+            with self.subTest(model=model):
+                self.assertFalse(self.check(model)["ok"])
 
     # ---- argument rules
 
@@ -198,7 +231,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_invalid_bootstrap_model_is_rejected(self):
-        for value in ("Ultra", "balanced", "Q2_0"):
+        for value in ("Balanced", "Ultra", "balanced", "iq3_xxs", "Q2_0"):
             with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()) as err, \
                     self.assertRaises(SystemExit) as stop:
                 self.main("--bootstrap-check", "--bootstrap-model", value, "--data-dir", str(self.data))
@@ -230,34 +263,57 @@ class BootstrapTests(unittest.TestCase):
 
     def test_install_mode_does_not_migrate_or_write_user_settings(self):
         # Stop at the first normal hardware probe after profile preparation, before any package/engine/model step.
-        report = self.check("Compact")
-        seen = {}
+        for model, flags in ((IQ3, ()), (COMPACT, ("--bootstrap-model", "Compact"))):
+            report = self.check(model)
+            seen = {}
 
-        def stop():
-            seen["strict"], seen["data"] = setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR
-            raise RuntimeError("stop before installation")
-        with mock.patch.object(bootstrap, "check", return_value=report) as check, self.forbid_side_effects(), \
-                mock.patch.object(setup, "gpus", side_effect=stop):
-            with self.assertRaisesRegex(RuntimeError, "stop before installation"):
-                self.main("--bootstrap-install", "--bootstrap-model", "Compact", "--data-dir", str(self.data))
-        self.assertEqual(check.call_args.args[2], "Compact")
-        self.assertEqual(seen, {"strict": True, "data": self.data.resolve()})
-        self.assertEqual((self.data / ".git/config").read_text(), "keep git")
-        self.assertEqual(list(self.root.iterdir()), [])
+            def stop():
+                seen["strict"], seen["data"] = setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR
+                raise RuntimeError("stop before installation")
+            with self.subTest(model=model), mock.patch.object(bootstrap, "check", return_value=report) as check, \
+                    self.forbid_side_effects(), mock.patch.object(setup, "gpus", side_effect=stop):
+                with self.assertRaisesRegex(RuntimeError, "stop before installation"):
+                    self.main("--bootstrap-install", *flags, "--data-dir", str(self.data))
+                self.assertEqual(check.call_args.args[2], model)
+                self.assertEqual(seen, {"strict": True, "data": self.data.resolve()})
+            self.assertEqual((self.data / ".git/config").read_text(), "keep git")
+            self.assertEqual(list(self.root.iterdir()), [])
 
     def test_apply_selects_only_the_fixed_profile(self):
-        args = mock.Mock(data_dir=str(self.data))
-        bootstrap.apply(setup, args, self.check("Compact"))
-        self.assertEqual((args.family, args.model, args.context, args.port, args.host, args.browser),
-                         ("qwen4-35b-a3b", "Compact", 131072, 38181, "127.0.0.1", False))
-        self.assertEqual((args.yes, args.setup, args.no_start, args.vision, args.mtp, args.parallel),
-                         (True, True, True, "no", "on", 1))
-        self.assertEqual((args.backend, args.gpu, args.cuda), ("cuda", "0", "13"))
-        self.assertEqual(Path(args.models_dir), self.data / "models")
+        common = dict(context=131072, port=38181, host="127.0.0.1", browser=False, yes=True, setup=True,
+                      no_start=True, vision="no", backend="cuda", gpu="0", gpus=None, cuda="13",
+                      models_dir=str(self.data / "models"), gguf_dir=None, vram_reserve_mib=1500, parallel=1,
+                      prebuilt=setup.PREBUILT_URL, experimental_speed_projection="off", source=None,
+                      data_dir=str(self.data))
+        expected = {IQ3: dict(common, family="qwen", model="IQ3_XXS", kv="int8", low_ram="off"),
+                    COMPACT: dict(common, family="qwen4-35b-a3b", model="Compact", mtp="on")}
+        for model, values in expected.items():
+            with self.subTest(model=model):
+                args = argparse.Namespace(data_dir=str(self.data))
+                bootstrap.apply(setup, args, self.check(model))
+                self.assertEqual(vars(args), values)
         failed = self.check("Compact")
         failed.update(ok=False, errors=["x"])
         with self.assertRaises(ValueError):
             bootstrap.apply(setup, mock.Mock(data_dir=str(self.data)), failed)
+
+    def test_apply_sets_only_attributes_of_setups_real_parser(self):
+        # main() builds setup's real ArgumentParser and passes its namespace to apply(); apply() must add nothing new.
+        real_apply = bootstrap.apply
+        for model in bootstrap.MODELS:
+            seen = {}
+
+            def wrapped(s, args, report):
+                seen["before"] = set(vars(args))
+                real_apply(s, args, report)
+                seen["after"] = set(vars(args))
+                raise RuntimeError("stop after apply")
+            with self.subTest(model=model), self.forbid_side_effects(), \
+                    mock.patch.object(bootstrap, "apply", side_effect=wrapped):
+                with self.assertRaisesRegex(RuntimeError, "stop after apply"):
+                    self.main("--bootstrap-install", "--bootstrap-model", model, "--data-dir", str(self.data))
+                self.assertIn("kv" if model == IQ3 else "mtp", seen["before"])
+                self.assertEqual(seen["after"] - seen["before"], set())
 
     def test_private_or_executable_config_is_preserved(self):
         for model in bootstrap.MODELS:
@@ -276,7 +332,7 @@ class BootstrapTests(unittest.TestCase):
             target.unlink()
 
     def test_unreadable_config_is_preserved(self):
-        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target = self.root / bootstrap.generated_names(IQ3)[0]
         for original in (b"{not json", b"[1, 2]"):
             with self.subTest(original=original):
                 target.write_bytes(original)
@@ -289,10 +345,21 @@ class BootstrapTests(unittest.TestCase):
     # ---- generated files
 
     def test_generated_names_match_setup_tags(self):
-        self.assertEqual(bootstrap.generated_names("Balanced"),
-                         ("strata-qwen4-35b-a3b-balanced.json", "run-qwen4-35b-a3b-balanced.bat"))
-        self.assertEqual(bootstrap.generated_names("Compact"),
+        self.assertEqual(bootstrap.generated_names(IQ3), ("strata-iq3_xxs.json", "run-iq3_xxs.bat"))
+        self.assertEqual(bootstrap.generated_names(COMPACT),
                          ("strata-qwen4-35b-a3b-compact.json", "run-qwen4-35b-a3b-compact.bat"))
+
+    def test_generated_names_match_setups_real_naming(self):
+        # setup names the config home()/strata-<run_tag>.json and the start script write_run_script(run_tag, ...).
+        families = {**setup.FAMILIES, **setup.QWEN4_FAMILIES}
+        for model, family in ((IQ3, "qwen"), (COMPACT, "qwen4-35b-a3b")):
+            with self.subTest(model=model):
+                tag = setup.run_tag(argparse.Namespace(custom_label=None, gguf_dir=None), family, families[family], model)
+                cfg_name, bat_name = bootstrap.generated_names(model)
+                self.assertEqual(setup.home() / f"strata-{tag.lower()}.json", self.root / cfg_name)
+                script = setup.write_run_script(tag, self.root / cfg_name, 38181, False)
+                self.assertEqual(script, self.root / bat_name)
+                script.unlink()
 
     def test_generated_bytes_are_journaled_before_atomic_replacement(self):
         state = self.data / ".install-state"
@@ -300,7 +367,7 @@ class BootstrapTests(unittest.TestCase):
         journal = state / "pending.json"
         journal.write_text(json.dumps(dict(protocol=2, fork_dir=str(self.checkout.resolve()),
                                            data_dir=str(self.data.resolve()), expected={})))
-        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target = self.root / bootstrap.generated_names(IQ3)[0]
         original = bootstrap.atomic
         order = []
 
@@ -319,7 +386,7 @@ class BootstrapTests(unittest.TestCase):
         state = self.data / ".install-state"
         state.mkdir()
         journal = state / "pending.json"
-        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target = self.root / bootstrap.generated_names(IQ3)[0]
         for record in (dict(protocol=1, fork_dir=str(self.checkout.resolve()), data_dir=str(self.data.resolve())),
                        dict(protocol=2, fork_dir=str(self.root.resolve()), data_dir=str(self.data.resolve()))):
             with self.subTest(record=record):
@@ -329,22 +396,32 @@ class BootstrapTests(unittest.TestCase):
                 self.assertFalse(target.exists())
 
     def test_only_the_generated_files_in_root_are_written(self):
-        for path in (self.root / "strata-iq3_xxs.json", self.checkout / bootstrap.generated_names("Balanced")[0]):
+        refused = (self.root / "strata-qwen4-35b-a3b-balanced.json", self.root / "run-qwen4-35b-a3b-balanced.bat",
+                   self.root / "strata-iq3_s.json", self.checkout / bootstrap.generated_names(IQ3)[0],
+                   self.checkout / bootstrap.generated_names(COMPACT)[1])
+        for path in refused:
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Unexpected generated"):
                 bootstrap.write_generated(self.root, self.data, path, b"{}")
             self.assertFalse(path.exists())
+        allowed = {"strata-iq3_xxs.json", "run-iq3_xxs.bat", "strata-qwen4-35b-a3b-compact.json",
+                   "run-qwen4-35b-a3b-compact.bat"}
+        for name in sorted(allowed):
+            bootstrap.write_generated(self.root, self.data, self.root / name, b"{}")
+        self.assertEqual({p.name for p in self.root.iterdir()}, allowed)
 
     def test_strict_write_config_and_run_script_go_through_write_generated(self):
         setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = True, self.data.resolve()
-        cfg_name, bat_name = bootstrap.generated_names("Balanced")
-        with mock.patch.object(bootstrap, "write_generated", wraps=bootstrap.write_generated) as wrote:
-            setup.write_config(self.root / cfg_name, {"port": 38181})
-            script = setup.write_run_script("qwen4-35b-a3b-Balanced", self.root / cfg_name, 38181, False)
-        self.assertEqual([Path(c.args[2]).name for c in wrote.call_args_list], [cfg_name, bat_name])
-        self.assertEqual(script, self.root / bat_name)
-        self.assertEqual(json.loads((self.root / cfg_name).read_text())["port"], 38181)
-        self.assertTrue(script.read_bytes().startswith(b"@echo off\r\n"))
-        self.assertNotIn(b"\r\r\n", script.read_bytes())
+        for model, tag in ((IQ3, "IQ3_XXS"), (COMPACT, "qwen4-35b-a3b-Compact")):
+            cfg_name, bat_name = bootstrap.generated_names(model)
+            with self.subTest(model=model), \
+                    mock.patch.object(bootstrap, "write_generated", wraps=bootstrap.write_generated) as wrote:
+                setup.write_config(self.root / cfg_name, {"port": 38181})
+                script = setup.write_run_script(tag, self.root / cfg_name, 38181, False)
+                self.assertEqual([Path(c.args[2]).name for c in wrote.call_args_list], [cfg_name, bat_name])
+                self.assertEqual(script, self.root / bat_name)
+                self.assertEqual(json.loads((self.root / cfg_name).read_text())["port"], 38181)
+                self.assertTrue(script.read_bytes().startswith(b"@echo off\r\n"))
+                self.assertNotIn(b"\r\r\n", script.read_bytes())
 
     def test_legacy_write_config_does_not_use_write_generated(self):
         with mock.patch.object(bootstrap, "write_generated", side_effect=AssertionError("strict only")):
@@ -360,7 +437,7 @@ class BootstrapTests(unittest.TestCase):
     def test_malformed_journal_is_refused_as_unexpected_transaction(self):
         state = self.data / ".install-state"
         state.mkdir()
-        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target = self.root / bootstrap.generated_names(IQ3)[0]
         base = dict(protocol=2, fork_dir=str(self.checkout.resolve()), data_dir=str(self.data.resolve()))
         for text in ("{not json", "[]", json.dumps(base), json.dumps({**base, "expected": []})):
             with self.subTest(text=text):
@@ -371,7 +448,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_standalone_strict_install_keeps_a_bak_of_a_replaced_config(self):
         setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = True, self.data.resolve()
-        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target = self.root / bootstrap.generated_names(IQ3)[0]
         target.write_text('{"port":8081}')
         with contextlib.redirect_stdout(io.StringIO()):
             setup.write_setup_config(target, {"port": 38181})
@@ -381,7 +458,7 @@ class BootstrapTests(unittest.TestCase):
     def test_bootstrap_does_not_dirty_the_legacy_bak_file(self):
         setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = True, self.data.resolve()
         self.open_journal()                                # the companion keeps its own backups
-        target = self.root / bootstrap.generated_names("Balanced")[0]
+        target = self.root / bootstrap.generated_names(COMPACT)[0]
         target.write_text('{"port":8081}')
         backup = target.with_name(target.name + ".bak")
         backup.write_bytes(b"existing backup")

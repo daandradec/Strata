@@ -15,11 +15,12 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - S3 Models: "quiero ambos tanto balanced como compact para poder elegir yo mismo cuando quiero calidad y velocidad,
   ultra queda fuera." Download Balanced, Compact, PLE (Q8_0 when RAM holds it), MTP. No Ultra.
 - S4 Context: "almenos los 128k de tokens de contexto en vez de 64k". Every profile starts with >= 131072 context.
-- S5 Switching: the user picks the model per launch (quality = Balanced, speed = Compact; Qwen3.8 kept until S8).
+- S5 Switching: the user picks the model per launch: Qwen3.8 IQ3_XXS (quality, default) or Qwen4 Compact (speed);
+  Balanced removed after S8 (L8).
   One model at a time on port 38181, bound to 127.0.0.1.
 - S6 Strict bootstrap: "Reimplementarlo sobre el CLI nuevo". Same contract as the old `setup.py`
   `--bootstrap-check` (read-only JSON diagnostic) / `--bootstrap-install` (fixed profile, no risk acceptance, no
-  migration of other installs), with tests.
+  migration of other installs), with tests. After L8 the profiles are Qwen3.8 IQ3_XXS (default) and Qwen4 Compact.
 - S7 Codex config/catalog and the Strata-data compaction extension and launchers keep working with the new server.
 - S8 Comparison and report: "comparala contra nuestro qwen 3.8 IQ3_XSS actual de strata contra el balanced que es
   equivalente y me dices si lo supera en las metricas que propones evaluar y asi al final darme un reporte para
@@ -35,7 +36,9 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - T5 (S5,S7) Port Strata-data launchers, Codex config/catalog, compaction checks. inline.
 - T6 (S6) Reimplement strict bootstrap on the new CLI with tests. inline.
 - T7 (S8) Benchmark the three profiles on the RTX 5070 Ti, same suite. inline.
-- T8 (S8) Final report with the delete/keep recommendation. inline.
+- T8 (S8) Final report with the delete/keep recommendation. inline. 56a3d66 (Strata-data)
+- T9 (S6,S1) Port the Strata-data installer to protocol 2 (new layout, IQ3_XXS + Compact), drop Balanced. inline.
+- T10 Push `qwen4-local` (fork) and `qwen4-upgrade` (Strata-data).
 
 ## Log
 
@@ -67,3 +70,5 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   3,657 / 175 / 3,752 tok/s; tasks 11/11 / 11/11 / 9/11 (Compact: two code answers do not compile); 111K needle all
   pass (32 s / 602 s / 34 s). Report docs/qwen4-vs-qwen38.md. Recommendation: keep Qwen3.8 (Balanced does not beat it
   on this PC); deletion stays the user's decision (S8). Docker Desktop restarted after the run.
+- L8 User: "Conservar Qwen3.8 y Compact, borrar Balanced (Recomendado)"; WSL: "No, lo manejo yo"; delivery: "Push de ambas
+  ramas + portar el instalador".
