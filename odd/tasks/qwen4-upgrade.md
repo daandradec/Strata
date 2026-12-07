@@ -27,6 +27,10 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   decidir si podemos eliminar por completo tranquilamente todo lo del qwen 3.8 IQ3_XXS para asi recuperar el espacio".
   Deleting Qwen3.8 files is NOT part of this work: the report recommends, the user decides.
 
+- S10 Audit result: the tokenizers of both models and the Qwen4 MTP were overwritten; "Sí, reparalo ahora (recomendado)".
+- S11 "haz la reparación, luego el ajuste a nuestro compact pero sin borrar el estado actual para comparar si da mejores resultados (yo solo usaria maximo 2 conversaciones a la vez con ese modelo) y si se puede vision por cpu"
+- S12 "y el UD_Q4_L_XL es descargable por strata o requiere una implementación diferente? si se puede nativo con strata entonces si haz las pruebas y me reportas que resultados obtiene y velocidad para decidir si conservarlo o no"
+
 ## Tasks
 
 - T1 (S1) Freeze: tag + push, backup untracked/ignored to `E:\Strata-data\backup\strata-0.1.40.3\`. inline. commit: n/a (tag)
@@ -39,6 +43,9 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - T8 (S8) Final report with the delete/keep recommendation. inline. 56a3d66 (Strata-data)
 - T9 (S6,S1) Port the Strata-data installer to protocol 2 (new layout, IQ3_XXS + Compact), drop Balanced. inline.
 - T10 Push `qwen4-local` (fork) and `qwen4-upgrade` (Strata-data).
+- T11 (S10) Restore the 7 files a test run overwrote with "x" on 2026-12-06 23:24 (both tokenizers, Qwen4 MTP); find the cause; guard the tests. inline.
+- T12 (S11) Tune Compact in a separate config (parallel 2, vision on CPU), keep the current one, benchmark both. inline.
+- T13 (S12) If UD-Q4_K_XL is a native Strata build: download it, benchmark it against Compact, report speed and results. inline.
 
 ## Log
 
@@ -96,3 +103,10 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   failed IQ3 install with Compact still installed and for the all-failed message. Incident: the first cold-start test
   used an empty fake python.exe and Windows showed "No se puede ejecutar esta aplicacion" dialogs to the user; fixed by
   copying where.exe as the fake. Tests: bootstrap 50, launchers 15, repository 4, compaction 59+1 skip.
+- L11 "Quiero que audites esta descripción ... y me digas si realmente estamos aprovechando al máximo el modelo de Qwen4 Compact ... ¿cual cuantización estamos usando?" Audit found the 1-byte files (S7). Answers: repair now (S10); S11; S12.
+- L12 T11 done: 8 files restored (the engine strata.exe was the 8th), hash-checked, both models load and answer
+  "Paris"; cause = a gentle-ai-verify probe at 2026-12-06 23:24:21 whose path remap missed JSON-escaped backslashes
+  (memory 2710). T12 done: 2 slots give Compact no measurable gain; keep the current config. T13: UD-Q4_K_XL is native
+  (setup --family qwen4-35b-a3b --model UD-Q4_K_XL); installed with vision on CPU; setup updated q4_lite to 0.1.76.
+  Clean run: UD 10/11 tasks, agent decode 193.6, prompts 5,149-5,950, 2 clients 118.6, 7.8 GB RAM free loaded; vision
+  answered correctly. Report: docs/qwen4-vs-qwen38.md. Keeping or deleting UD is the user's decision.
