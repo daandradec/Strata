@@ -36,6 +36,13 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   momento quisiese volverlo a tener y solo sea descargar las 73Gb nuevamente." Approved plan A-I ("Sí, ejecutala completa").
 - S14 Context: "256K en ambos (recomendado)" for UD-Q4_K_XL and Compact (262144); launchers keep at least 131072.
 
+- S15 "elimina el backup de qwen38-config, cierra la version web del puerto 38181, borrame las ramas restantes que no son
+  la de main ni la de qwen4-upgrade ... borra los residuos que quedasen como el strata/terminal." Fork: "Borrar esas 2,
+  conservar main y qwen4-local"; residues: Qwen3.8 terminal leftovers, my copies/tests, old engine + llama.cpp.
+- S16 "que el .bat no me abra el modo de navegador (solo lo debe abrir el script start_web_strata.ps1)"
+- S17 "que el instalador de la opción de descargar los 3, compact, ud-q3 y qwen-3.8 pero por defecto que sea ud-q4 tanto
+  por parametro como por cli (si la hay)." ("ud-q3" read as UD-Q4_K_XL, the only UD build here.)
+
 ## Tasks
 
 - T1 (S1) Freeze: tag + push, backup untracked/ignored to `E:\Strata-data\backup\strata-0.1.40.3\`. inline. commit: n/a (tag)
@@ -60,6 +67,14 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - T20 (S14) UD and Compact run configs at 262144; verify: suites, launcher starts, Gentle/Codex request, ~200K
   needle, free RAM, quick speed. inline.
 - T21 Log, commit, push, rollback notes.
+- T22 (S15) Housekeeping: stop whatever serves 38181; delete backup/qwen38-config (and fix the docs that cite it);
+  delete merged Strata-data branches (5 local) and the fork's codex/safe-bootstrap + strata-local-installation (local +
+  origin; tag qwen38-iq3xxs-stable keeps them); delete the residues chosen (Qwen3.8 engine + engine-feed + log, my test
+  copies/.repair/bench leftovers, engine/.previous, third_party). inline.
+- T23 (S16) start_model_qwen.ps1 / Iniciar-Strata.bat never open the browser; only start_web_strata.ps1 does. TDD.
+- T24 (S17) Fork bootstrap: --bootstrap-model {UD-Q4_K_XL, Compact, IQ3_XXS}, default UD-Q4_K_XL. worker.
+- T25 (S17) Strata-data installer: choose UD-Q4_K_XL (default), Compact, Qwen3.8 or all, by parameter and CLI. worker.
+- T26 Review (item 5), log, commit, push.
 
 ## Log
 
@@ -140,3 +155,13 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   at 262144 pass a 222,262-token needle (UD 5,044 tok/s prompt, 7.2-7.6 GB RAM free; Compact 2,541 tok/s, 19.4 GB);
   launcher without -Model starts UD (images on); Codex --profile qwen4-ud -> "CODEX-OK"; pi --model
   strata/qwen4-35b-a3b-ud-q4_k_xl -> "GENTLE-OK". Reinstall notes: docs/backup-and-restore.md.
+- L16 T22 done: nothing served on 38181; backup/qwen38-config deleted; Strata-data branches codex/* (4) and
+  feat/strata-compaction deleted (all merged); fork codex/safe-bootstrap + strata-local-installation deleted (local +
+  origin; tag qwen38-iq3xxs-stable kept); residues deleted (terminal/engine + engine-feed + iq3 log, compact-p2,
+  .before-256k.bak, .repair, bench leftovers, engine/.previous, third_party, setup logs of Qwen3.8/Balanced); docs
+  4eb9d99. T23 done (1c00c74): the model launcher starts python -m serve.server directly, never the --open .bat.
+  T24 done (fork 5a8848795; review review-3421d3ab1d3535c0 APPROVED, 6 advisories). T25 done (b2f4130, worker + parent
+  fix: verify accepts context >= 131072; review review-09de7f41bb5709f9 APPROVED, 3 advisories; the real 262144 UD and
+  Compact configs pass verify read-only). Advisories left: R4-001 an interrupted UD install leaves a 6-name journal
+  the previous installer revision cannot recover (delete .install-state/pending.json by hand); R3-002 no test of the
+  PS Gentle path with a partial todos run; fork: help test depends on terminal width, data_folder_for in strict mode.
