@@ -7975,6 +7975,8 @@ def data_folder(requested: str | None, move: bool = False, yes: bool = True, set
 
 def data_folder_for(a) -> tuple:
     """data_folder() with the answers on the command line (--data-dir, --move-data, --yes, --set-default-data-dir)."""
+    if BOOTSTRAP_STRICT and BOOTSTRAP_DATA_DIR is not None:    # local fork: the strict bootstrap's --data-dir as it is; nothing scanned, moved, copied or saved
+        return BOOTSTRAP_DATA_DIR, []
     return data_folder(getattr(a, "data_dir", None), getattr(a, "move_data", False), bool(getattr(a, "yes", True)),
                        getattr(a, "set_default_data_dir", False))
 

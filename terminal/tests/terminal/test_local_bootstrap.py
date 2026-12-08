@@ -405,6 +405,42 @@ class BootstrapTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), original)
             target.unlink()
 
+    # ---- the data folder in strict mode (risk item 1: data is never moved)
+
+    def test_strict_data_folder_for_is_the_data_dir_and_moves_nothing(self):
+        setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = True, self.data.resolve()
+        other = self.base / "Other-install"
+        (other / "models").mkdir(parents=True)
+        (other / "models" / "weights.gguf").write_bytes(b"other install")
+        before = self.snapshot()
+        with contextlib.ExitStack() as stack:
+            for name in ("data_folder", "load_settings", "save_settings", "move_into", "repoint_config", "other_installs",
+                         "has_data", "move_over_old_layout"):
+                stack.enter_context(mock.patch.object(setup, name, side_effect=AssertionError(f"{name} forbidden")))
+            for name in ("move", "copy", "copy2", "copytree", "rmtree"):
+                stack.enter_context(mock.patch.object(setup.shutil, name, side_effect=AssertionError(f"shutil.{name} forbidden")))
+            args = argparse.Namespace(data_dir=str(self.data), move_data=False, yes=True, set_default_data_dir=False)
+            self.assertEqual(setup.data_folder_for(args), (self.data.resolve(), []))
+            # the same folder whatever --data-dir / --move-data / --set-default-data-dir the namespace carries
+            moved = argparse.Namespace(data_dir=str(other), move_data=True, yes=False, set_default_data_dir=True)
+            self.assertEqual(setup.data_folder_for(moved), (self.data.resolve(), []))
+        self.assertEqual(before, self.snapshot())
+
+    def test_normal_data_folder_for_still_asks_data_folder(self):
+        sentinel = (self.base / "chosen", [self.base / "elsewhere"])
+        # normal setup (and a strict flag without its folder, which main never sets) keeps data_folder() and its answers
+        for strict, folder_dir in ((False, None), (False, self.data.resolve()), (True, None)):
+            setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = strict, folder_dir
+            args = argparse.Namespace(data_dir=str(self.data), move_data=True, yes=False, set_default_data_dir=True)
+            with self.subTest(strict=strict, folder_dir=folder_dir), \
+                    mock.patch.object(setup, "data_folder", return_value=sentinel) as folder:
+                self.assertEqual(setup.data_folder_for(args), sentinel)
+                folder.assert_called_once_with(str(self.data), True, False, True)
+        setup.BOOTSTRAP_STRICT, setup.BOOTSTRAP_DATA_DIR = False, None
+        with mock.patch.object(setup, "data_folder", return_value=sentinel) as folder:
+            self.assertEqual(setup.data_folder_for(argparse.Namespace()), sentinel)
+            folder.assert_called_once_with(None, False, True, False)
+
     # ---- generated files
 
     def test_generated_names_match_setup_tags(self):
