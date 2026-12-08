@@ -31,6 +31,11 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - S11 "haz la reparación, luego el ajuste a nuestro compact pero sin borrar el estado actual para comparar si da mejores resultados (yo solo usaria maximo 2 conversaciones a la vez con ese modelo) y si se puede vision por cpu"
 - S12 "y el UD_Q4_L_XL es descargable por strata o requiere una implementación diferente? si se puede nativo con strata entonces si haz las pruebas y me reportas que resultados obtiene y velocidad para decidir si conservarlo o no"
 
+- S13 "sobre qwen 3.8 he decidido que lo borremos ya tanto su modelo como su integración con codex y gentle-shell y
+  aparición en el .bat pero sin borrar el código asociado (Tanto en este repo como en ../Strata-Data) por si en algun
+  momento quisiese volverlo a tener y solo sea descargar las 73Gb nuevamente." Approved plan A-I ("Sí, ejecutala completa").
+- S14 Context: "256K en ambos (recomendado)" for UD-Q4_K_XL and Compact (262144); launchers keep at least 131072.
+
 ## Tasks
 
 - T1 (S1) Freeze: tag + push, backup untracked/ignored to `E:\Strata-data\backup\strata-0.1.40.3\`. inline. commit: n/a (tag)
@@ -46,6 +51,15 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - T11 (S10) Restore the 7 files a test run overwrote with "x" on 2026-12-06 23:24 (both tokenizers, Qwen4 MTP); find the cause; guard the tests. inline.
 - T12 (S11) Tune Compact in a separate config (parallel 2, vision on CPU), keep the current one, benchmark both. inline.
 - T13 (S12) If UD-Q4_K_XL is a native Strata build: download it, benchmark it against Compact, report speed and results. inline.
+- T17 (S13,S14) Launchers: picker shows UD-Q4_K_XL (default, Enter) and Compact only; no -Model starts qwen4-ud;
+  -Model qwen38 stays in the code (hidden); the 128K rule becomes "at least 131072"; tests + README. worker.
+- T18 (S13) Delete Qwen3.8 data (models/IQ3_XXS, packs/iq3_xxs, mtp/rt); move its run configs to backup/qwen38-config;
+  keep its engine and all code. inline.
+- T19 (S13,S14) Gentle Shell + Codex: replace Qwen3.8 with UD-Q4_K_XL (backups first); compaction extension knows UD;
+  context windows 262144. inline.
+- T20 (S14) UD and Compact run configs at 262144; verify: suites, launcher starts, Gentle/Codex request, ~200K
+  needle, free RAM, quick speed. inline.
+- T21 Log, commit, push, rollback notes.
 
 ## Log
 
@@ -115,3 +129,14 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   tanta calidad". T15 done (6097126): picker + -Model qwen4-ud in both launchers, Compact kept; 70 tests OK. T16:
   33 checked answers each: Qwen3.8 32/33, UD 31/33; UD 2.5-3x faster, 7.8 vs 3.3 GB RAM free, vision. Qwen3.8's
   speed-suite run today was an outlier (35 tok/s; its served requests ran 48-75). Deleting Qwen3.8 is the user's call.
+- L14 "¿hasta cuanta ventana de contexto maxima le podriamos subir a ud-q4 y a compact sin perder calidad o dejarlos sin
+  la minima memoria recomendada para trabajar bien?" + S13. Answer: GGUF context_length 1048576 (no RoPE scaling);
+  KV int8 ~1.5/2.95/5.8/11.6 GiB at 128K/256K/512K/1M; UD KV goes to RAM (7.8 GB free at 128K, ~6.4 at 256K est.),
+  Compact KV displaces experts from VRAM. Chosen: 256K both; plan A-I approved.
+- L15 T17 done (068e899, worker; 74 launcher/bootstrap tests OK, CRLF kept; web reuse accepts >= 131072).
+  T18 done: models/IQ3_XXS, packs/iq3_xxs, mtp/ deleted (~79 GB, 692 GB free); run configs in backup/qwen38-config.
+  T19 done (2dd93c4 compaction knows UD; Gentle models/settings and Codex catalog/profiles: Qwen3.8 -> UD, 262144;
+  Codex provider base_url fixed 8081 -> 38181; backups in backup/qwen38-config/user-configs). T20 done: UD and Compact
+  at 262144 pass a 222,262-token needle (UD 5,044 tok/s prompt, 7.2-7.6 GB RAM free; Compact 2,541 tok/s, 19.4 GB);
+  launcher without -Model starts UD (images on); Codex --profile qwen4-ud -> "CODEX-OK"; pi --model
+  strata/qwen4-35b-a3b-ud-q4_k_xl -> "GENTLE-OK". Reinstall notes: docs/backup-and-restore.md.
