@@ -4,10 +4,11 @@ Used only by setup.py's --bootstrap-check / --bootstrap-install. Normal setup st
 recommendations. Nothing here downloads, installs or writes, except write_generated(), which setup calls for the two
 files a bootstrap install generates.
 
-Protocol 2 (0.2.x layout), two profiles: IQ3_XXS (default) = Qwen3.8-Flash-Next IQ3_XXS (family qwen, int8 KV,
-low-RAM mode off), Compact = Qwen4-35B-A3B Compact (MTP drafting on). Both: 131072 tokens of context, port 38181 on
-127.0.0.1, pictures off, one request at a time. setup.py lives in <checkout>/terminal, so the data folder must be a
-sibling of the checkout, not of terminal/.
+Protocol 2 (0.2.x layout), three profiles: UD-Q4_K_XL (default) = Qwen4-35B-A3B UD-Q4_K_XL, Unsloth's GGUF (family
+qwen4-35b-a3b, pictures read on the CPU, MTP drafting on), Compact = Qwen4-35B-A3B Compact (pictures off, MTP drafting
+on), IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (family qwen, pictures off, int8 KV, low-RAM mode off). All: 131072 tokens of
+context, port 38181 on 127.0.0.1, one request at a time. setup.py lives in <checkout>/terminal, so the data folder must
+be a sibling of the checkout, not of terminal/.
 """
 from pathlib import Path
 import hashlib
@@ -21,17 +22,21 @@ PROTOCOL = 2
 CONTEXT = 131072
 PORT = 38181
 # family: setup's --family; stem: setup's run tag lowercased (strata-<stem>.json, run-<stem>.bat).
-# min_vram_gib: IQ3_XXS 15.5 = a 16 GB card (measured on a 16 GB RTX 5070 Ti: 62 tok/s at 128K);
-# Compact 11.5 = a 12 GB-class card. RAM: IQ3_XXS uses setup's own MODELS["IQ3_XXS"]["ram_gb"]; Compact 32 GiB
-# (pack spill + PLE table + Windows; conservative, not upstream's minimum).
+# min_vram_gib: UD-Q4_K_XL 15.5 = a 16 GB card (measured on a 16 GB RTX 5070 Ti, hybrid: experts partly in RAM);
+# IQ3_XXS 15.5 = a 16 GB card (measured on a 16 GB RTX 5070 Ti: 62 tok/s at 128K); Compact 11.5 = a 12 GB-class card.
+# RAM: UD-Q4_K_XL 60 GiB (with it loaded a 64 GB PC kept 7.2-7.8 GB free); IQ3_XXS uses setup's own
+# MODELS["IQ3_XXS"]["ram_gb"]; Compact 32 GiB (pack spill + PLE table + Windows; conservative, not upstream's minimum).
 PROFILES = {
-    "IQ3_XXS": {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5},
+    "UD-Q4_K_XL": {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-ud-q4_k_xl", "min_vram_gib": 15.5, "min_ram_gib": 60,
+                   # setup's plan: the model (two shards, 38.9) + the MTP drafter built at install (1.0) + picture reader (0.9)
+                   "download_gb": 40.8},
     "Compact": {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-compact", "min_vram_gib": 11.5, "min_ram_gib": 32,
                 # model card (strata-engine/Qwen4-35B-A3B-Strata): pack + PLE Q8_0 (worst case) + MTP
                 "download_gb": 11.49 + 21.76 + 0.38},
+    "IQ3_XXS": {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5},
 }
 MODELS = tuple(PROFILES)
-DEFAULT_MODEL = "IQ3_XXS"
+DEFAULT_MODEL = "UD-Q4_K_XL"
 PRIVATE_KEYS = ("before_load", "mcp_servers", "api_key")
 
 
@@ -55,7 +60,7 @@ def check(s, directory, model=DEFAULT_MODEL):
               "family": PROFILES[model]["family"] if model in PROFILES else None, "model": model,
               "context": CONTEXT, "port": PORT}
     if model not in MODELS:
-        errors.append(f"The automatic profile installs only {' or '.join(MODELS)}.")
+        errors.append(f"The automatic profile installs only {', '.join(MODELS[:-1])} or {MODELS[-1]}.")
         return report
     report["download_gb"] = download_gb(s, model)
     min_ram, min_vram = min_ram_gib(s, model), PROFILES[model]["min_vram_gib"]
@@ -114,7 +119,7 @@ def apply(s, args, report):
     args.family, args.model, args.context = PROFILES[model]["family"], model, CONTEXT
     args.port, args.host, args.browser = PORT, "127.0.0.1", False
     args.yes = args.setup = args.no_start = True
-    args.vision = "no"
+    args.vision = "cpu" if model == "UD-Q4_K_XL" else "no"     # UD: setup --vision cpu (the picture reader on the CPU)
     if model == "IQ3_XXS":
         args.kv, args.low_ram = "int8", "off"
     else:
