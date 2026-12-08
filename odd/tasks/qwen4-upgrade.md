@@ -43,6 +43,15 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - S17 "que el instalador de la opción de descargar los 3, compact, ud-q3 y qwen-3.8 pero por defecto que sea ud-q4 tanto
   por parametro como por cli (si la hay)." ("ud-q3" read as UD-Q4_K_XL, the only UD build here.)
 
+- S18 "Supongamos que enciendo strata y lo comienzo a usar con gentle-shell cuando ya tenia abierto docker desktop y
+  algunos programas que coman 1.5Gb de mi VRAM total o 15gb de RAM, que no nos quepa el modelo, ¿tenemos acomodación
+  automatica ... que sepa levantar y acomodar el tamaño del contexto y demas de memoria (1 hilo paralelo de conversacion)
+  hasta cercano al tope disponible al momento de levantarse?" Decision: "Sí, implementalo (recomendado)".
+- S19 When not even 128K with 1 conversation fits: "No arrancar y explicar".
+- S20 "incluyeme la propuesta de corrección de las Observaciones encontradas": "Sí, las 8" (#1 pending.json after a
+  cut UD install; #2 PS Gentle partial todos test; #3 help test terminal width; #4 strict data_folder_for; #5 IQ3_XXS
+  reinstall-only docs; #6 UD size from setup + prepared files; #7 one model list; #8 UD verify from real shape).
+
 ## Tasks
 
 - T1 (S1) Freeze: tag + push, backup untracked/ignored to `E:\Strata-data\backup\strata-0.1.40.3\`. inline. commit: n/a (tag)
@@ -75,6 +84,18 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
 - T24 (S17) Fork bootstrap: --bootstrap-model {UD-Q4_K_XL, Compact, IQ3_XXS}, default UD-Q4_K_XL. worker.
 - T25 (S17) Strata-data installer: choose UD-Q4_K_XL (default), Compact, Qwen3.8 or all, by parameter and CLI. worker.
 - T26 Review (item 5), log, commit, push.
+- T27 (S18,S19) Launchers auto-fit at start: measure free VRAM / available RAM, pick the largest of 256K (default slots)
+  -> 256K/1 -> 192K/1 -> 128K/1 that fits with headroom, raise UD's VRAM reserve when the card is shared, give Compact a
+  RAM budget from available RAM; temp config copy, user configs untouched; refuse with an explanation below 128K/1.
+  Pure decision function, TDD without GPU. worker.
+- T28 (S18) Compaction extension: use the context the running server reports when it is smaller than the registry's.
+  inline.
+- T29 (S20 #1 #2 #8) Installer fixes: pending.json message + doc; PS Gentle path test with a partial todos; UD verify
+  test from the real generated config shape. worker.
+- T30 (S20 #3-#7) Fork bootstrap fixes: width-proof help test; strict mode never migrates data (risk item 1, own
+  commit); IQ3_XXS documented as reinstall-only; UD size from setup's build table + prepared files in the space check;
+  one source for the model list. worker.
+- T31 Reviews, log, commit, push.
 
 ## Log
 
@@ -165,3 +186,19 @@ current Qwen3.8-Flash-Next IQ3_XXS so the user can decide whether to delete Qwen
   Compact configs pass verify read-only). Advisories left: R4-001 an interrupted UD install leaves a 6-name journal
   the previous installer revision cannot recover (delete .install-state/pending.json by hand); R3-002 no test of the
   PS Gentle path with a partial todos run; fork: help test depends on terminal width, data_folder_for in strict mode.
+- L17 S18-S20 asked. Map (verify mxe3lldj): engines shrink expert cache/tiers from free VRAM, UD PLE lock needs
+  table+arena+8 GiB available else SSD, UD arena falls back to file reads; never auto context/slots (upstream owner rule
+  vram_fit.py:330, server.py:4065); parallel_for uses total VRAM; UD pins full-context KV host copy up front (exit 1 if
+  pin fails); Compact RAM budget = physical - 2 GiB (ignores other programs); VRAM taken after start -> WDDM paging.
+- L18 T28 done (fefd47d): compaction reads /health max_context, budget = min(registry, server), proactive compact on
+  agent_settled. T29 done (1ab5493 approved; c7fc51d narrows the journal advice, R3-001). T30 done (fork ca1da7795 #4
+  strict data_folder_for, review-efc749f9093f222b approved; 993a32352 #3 #5 #6 #7, review-20d807950609a38e approved;
+  UD download_gb 38.86 + prepared_gb 27.97). T27 done: 2e6d4ed auto-fit; review review-7ee7cf03f91fa57f required a
+  correction (Chat settings lost with the temp copy) -> 4ca92cc write-back; its targeted validator found a regression
+  (a missing temp copy deleted the person's settings) and ESCALATED the lineage (native_stop_required: maintainer
+  inspection `gentle-ai review repair --cwd=E:\Strata-data --preflight=true`, or disable RDD for the clone).
+  6358a80 fixes that regression; fresh review review-8630715f9f0aabb4 over c7fc51d..6358a80 APPROVED (7 advisories:
+  shared-card 1 GiB threshold likely always on with a desktop; UD needs ~29.2 GiB available so Docker/WSL refuse UD by
+  S19; temp copy in %TEMP% - real Compact start from it loaded fine; Settings view edits apply only to a fitted start).
+  Real-memory check: UD refused at 21.5 GB RAM with the Compact hint; Compact started 262144/2 slots from the copy,
+  /health max_context 262144. Tests: launchers+bootstrap 105 OK, node 90 + 1 skip, fork 47 + 59 OK.
