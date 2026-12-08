@@ -5,7 +5,10 @@ questions, for the companion `daandradec/Strata-data` repository. That repositor
 (and its double-click BAT) gets this fork as a sibling folder and passes the data clone's absolute path.
 
 The code is `terminal/bootstrap_setup.py` and a few hooks in `terminal/setup.py`. This is protocol 2 (the 0.2.x
-layout, three profiles). Protocol 1 (Qwen3.8 IQ3_XXS only, root `setup.py`) is in the tag `qwen38-iq3xxs-stable`.
+layout, three profiles). UD-Q4_K_XL is the default and Compact is the fast option. IQ3_XXS (Qwen3.8-Flash-Next) is
+kept only so it can be installed again (a download of about 75.8 GB); protocol 2 is how to do that. Protocol 1
+(Qwen3.8 IQ3_XXS only, root `setup.py` of the old 0.1.40.3 fork) is kept in the tag `qwen38-iq3xxs-stable`, the
+rollback point of the old fork, not the way to install Qwen3.8 here.
 
 ## The two modes
 
@@ -22,8 +25,9 @@ terminal\.venv\Scripts\python.exe terminal\setup.py --bootstrap-install --bootst
   layout, download or start anything.
 - `--bootstrap-install --data-dir ABSOLUTE_PATH` checks again, then runs normal setup with the fixed profile below.
   It does not start the model.
-- `--bootstrap-model UD-Q4_K_XL|Compact|IQ3_XXS` picks the profile. UD-Q4_K_XL is the default. It works only with
-  one of the two modes. Write the name in full, as here: an abbreviation (`UD`, `ud-q4_k_xl`) stops with a usage
+- `--bootstrap-model UD-Q4_K_XL|Compact|IQ3_XXS` picks the profile. UD-Q4_K_XL is the default, Compact the fast
+  option, and IQ3_XXS is there only to install Qwen3.8 again. The list comes from `bootstrap_setup.MODELS`, the
+  one list setup's choices and help use. It works only with one of the two modes. Write the name in full, as here: an abbreviation (`UD`, `ud-q4_k_xl`) stops with a usage
   error. Qwen4 Balanced is not offered: `--bootstrap-model Balanced` stops with a usage error.
 
 In both modes only `--bootstrap-check`, `--bootstrap-install`, `--bootstrap-model` and `--data-dir` are accepted.
@@ -32,7 +36,7 @@ the profile. Use normal setup or `strata launch` for anything else.
 
 ## The profiles
 
-| Setting | `UD-Q4_K_XL` (default) | `Compact` | `IQ3_XXS` |
+| Setting | `UD-Q4_K_XL` (default) | `Compact` (the fast option) | `IQ3_XXS` (only to install it again) |
 | --- | --- | --- | --- |
 | Model | Qwen4-35B-A3B UD-Q4_K_XL, Unsloth's GGUF (`--family qwen4-35b-a3b --model UD-Q4_K_XL`) | Qwen4-35B-A3B Compact (`--family qwen4-35b-a3b`) | Qwen3.8-Flash-Next IQ3_XXS (`--family qwen`) |
 | Context | 131072 tokens (128K), never reduced silently | the same | the same |
@@ -45,14 +49,24 @@ the profile. Use normal setup or `strata launch` for anything else.
 
 These are the names normal setup gives the same model, so the bootstrap updates the same files.
 
-The download estimate in the JSON (`download_gb`): UD-Q4_K_XL is setup's plan for it: the model's two files
-(38.9 GB), the MTP drafter (1.0 GB) and the picture reader (0.9 GB), 40.8 GB. Setup also writes prepared files beside
-them (the model view for the engine, its expert table and the drafter's runtime; about 27 GB by setup's own estimate). Compact is the build plus the Q8_0 PLE table (the worst
-case) plus the MTP layer: 11.49 + 21.76 + 0.38 = 33.63 GB. IQ3_XXS is setup's own figure for that build (75.8 GB).
+The JSON has two disk figures. The free disk the install needs is `download_gb` + `prepared_gb`.
+
+- `download_gb`: UD-Q4_K_XL is setup's own plan for it, read from setup's build table at check time (no copy of the
+  number is kept here): the model's two files (36.24 GB), the picture reader (0.90 GB) and the drafter's tensors that
+  the install fetches (1.72 GB), 38.86 GB today. Compact is the build plus the Q8_0 PLE table (the worst case) plus
+  the MTP layer: 11.49 + 21.76 + 0.38 = 33.63 GB. IQ3_XXS is setup's own figure for that build (75.8 GB).
+- `prepared_gb`: the files the install writes beside the download, as setup's UD-Q4_K_XL install counts them: the
+  model view for the engine (24.1 GB), its expert table (0.78 GB) and the drafter's runtime, setup's `extra_gb` of
+  27.0 GB, plus the drafter runtime it counts again while the fetched tensors are still on the disk (0.97 GB): 27.97 GB
+  today. Compact and IQ3_XXS have no estimate of their own here: 0.
+
+The check reports these figures; it does not measure the free disk. The install's own disk-space check enforces it.
 
 The install uses setup's normal, verified downloader and disk-space checks. It uses the given data folder
 directly: it never scans or moves other installs, never moves an old checkout layout, and never writes the
-per-user Strata settings (the remembered data folder). A risk warning cannot be accepted in this mode: it stops
+per-user Strata settings (the remembered data folder). This holds in the model's own install steps too: in this mode
+setup's `data_folder_for()` returns the given `--data-dir` as it is, without `data_folder()`'s scan, move, copy or
+settings write. A risk warning cannot be accepted in this mode: it stops
 setup, even with `--yes` behind it.
 
 ## The automatic gate

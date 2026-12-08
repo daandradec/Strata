@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -25,7 +26,7 @@ import bootstrap_setup as bootstrap  # noqa: E402
 
 IQ3, COMPACT, UD = "IQ3_XXS", "Compact", "UD-Q4_K_XL"
 REPORT_KEYS = {"protocol", "transactional_config", "ok", "errors", "family", "model", "context", "port", "download_gb",
-               "data_dir", "ram_gib", "backend", "gpu", "gpu_name"}
+               "prepared_gb", "data_dir", "ram_gib", "backend", "gpu", "gpu_name"}
 
 
 class BootstrapTests(unittest.TestCase):
@@ -104,6 +105,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual((report["protocol"], report["family"], report["model"], report["context"], report["port"]),
                          (2, "qwen", "IQ3_XXS", 131072, 38181))
         self.assertEqual(report["download_gb"], setup.MODELS["IQ3_XXS"]["download_gb"])
+        self.assertEqual(report["prepared_gb"], 0.0)
         self.assertEqual(set(report), REPORT_KEYS)
         self.assertEqual(report["backend"], "cuda")
         self.assertEqual(before, self.snapshot())
@@ -117,7 +119,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertTrue(report["ok"], report)
         self.assertEqual((report["protocol"], report["family"], report["model"], report["context"], report["port"]),
                          (2, "qwen4-35b-a3b", "UD-Q4_K_XL", 131072, 38181))
-        self.assertEqual(report["download_gb"], 40.8)          # setup plan: model 38.9 + MTP 1.0 + picture reader 0.9
+        self.assertEqual(report["download_gb"], round(setup.qwen4_gguf_download_gb(True, True, False, UD), 2))
         self.assertEqual(set(report), REPORT_KEYS)
         self.assertEqual(before, self.snapshot())
         with self.forbid_side_effects():
@@ -132,29 +134,86 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual((report["family"], report["model"], report["context"], report["port"]),
                          ("qwen4-35b-a3b", "Compact", 131072, 38181))
         self.assertEqual(report["download_gb"], round(11.49 + 21.76 + 0.38, 2))
+        self.assertEqual(report["prepared_gb"], 0.0)
 
     def test_profiles_and_default(self):
         self.assertEqual(bootstrap.MODELS, ("UD-Q4_K_XL", "Compact", "IQ3_XXS"))
         self.assertEqual(bootstrap.DEFAULT_MODEL, "UD-Q4_K_XL")
         self.assertEqual(bootstrap.PROTOCOL, 2)
+        # UD's sizes come from setup's build table (no download_gb literal here); the titles feed setup's --help
         self.assertEqual(bootstrap.PROFILES[UD], {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-ud-q4_k_xl",
-                                                  "min_vram_gib": 15.5, "min_ram_gib": 60, "download_gb": 40.8})
-        # the two earlier profiles are unchanged
-        self.assertEqual(bootstrap.PROFILES[IQ3], {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5})
+                                                  "min_vram_gib": 15.5, "min_ram_gib": 60,
+                                                  "title": "Qwen4-35B-A3B UD-Q4_K_XL"})
+        # the two earlier profiles are unchanged apart from their help title
+        self.assertEqual(bootstrap.PROFILES[IQ3], {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5,
+                                                   "title": "Qwen3.8-Flash-Next IQ3_XXS (kept only to reinstall it)"})
         self.assertEqual(bootstrap.PROFILES[COMPACT], {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-compact",
                                                        "min_vram_gib": 11.5, "min_ram_gib": 32,
-                                                       "download_gb": 11.49 + 21.76 + 0.38})
+                                                       "download_gb": 11.49 + 21.76 + 0.38,
+                                                       "title": "Qwen4-35B-A3B Compact (the fast option)"})
 
-    def test_help_names_the_three_profiles_and_the_default(self):
+    def test_ud_sizes_come_from_setups_build_table(self):
+        F = setup.qwen4_fit
+        self.assertEqual(bootstrap.download_gb(setup, UD), round(setup.qwen4_gguf_download_gb(True, True, False, UD), 2))
+        # the shards, the picture reader and the drafter's fetched tensors: what setup's plan downloads
+        files = sum(setup.qwen4_gguf_bytes(r, UD) for r in ("shard1", "shard2", "mmproj")) / 1e9
+        self.assertEqual(bootstrap.download_gb(setup, UD), round(files + F.GGUF_MTP_DOWNLOAD_BYTES / 1e9, 2))
+        # install_qwen4_gguf's free-space need beyond those: the prepared files (trunk view + pack + drafter runtime,
+        # GGUF_QUANTS extra_gb) and the drafter runtime it adds while the fetched tensors are still on the disk
+        self.assertEqual(bootstrap.prepared_gb(setup, UD), round(F.gguf_quant(UD)["extra_gb"] + F.GGUF_MTP_BYTES / 1e9, 2))
+        need = files + F.gguf_quant(UD)["extra_gb"] + (F.GGUF_MTP_FETCH_BYTES + F.GGUF_MTP_BYTES) / 1e9
+        self.assertAlmostEqual(bootstrap.download_gb(setup, UD) + bootstrap.prepared_gb(setup, UD), need, delta=0.01)
+        # a change in setup's table moves the report: no copy of the number is kept here
+        with mock.patch.object(setup, "qwen4_gguf_download_gb", return_value=50.123):
+            self.assertEqual(bootstrap.download_gb(setup, UD), 50.12)
+        with mock.patch.dict(F.gguf_quant(UD), {"extra_gb": 30.0}):
+            self.assertEqual(bootstrap.prepared_gb(setup, UD), round(30.0 + F.GGUF_MTP_BYTES / 1e9, 2))
+        report = self.check(UD)
+        self.assertEqual((report["download_gb"], report["prepared_gb"]),
+                         (bootstrap.download_gb(setup, UD), bootstrap.prepared_gb(setup, UD)))
+        self.assertGreater(report["prepared_gb"], 27)
+        for model in (COMPACT, IQ3):
+            with self.subTest(model=model):
+                self.assertEqual(self.check(model)["prepared_gb"], 0.0)
+
+    def help_text(self):
+        """setup --help at a fixed width: argparse wraps at the terminal's width (COLUMNS) and breaks hyphenated names."""
         output = io.StringIO()
-        with mock.patch.object(sys, "argv", ["setup.py", "--help"]), contextlib.redirect_stdout(output), \
-                self.assertRaises(SystemExit) as stop:
+        with mock.patch.dict(os.environ, {"COLUMNS": "1000"}), mock.patch.object(sys, "argv", ["setup.py", "--help"]), \
+                contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stop:
             setup.main()
         self.assertEqual(stop.exception.code, 0)
-        text = " ".join(output.getvalue().split())
-        self.assertIn("--bootstrap-model {UD-Q4_K_XL,Compact,IQ3_XXS}", text)
-        self.assertIn("UD-Q4_K_XL = Qwen4-35B-A3B UD-Q4_K_XL (default)", text)
-        self.assertNotIn("IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (default)", text)
+        return " ".join(output.getvalue().split())
+
+    def test_help_names_the_three_profiles_and_the_default(self):
+        for width in ("10", "80", "300"):                  # the caller's terminal width does not matter (10 broke it)
+            with self.subTest(width=width), mock.patch.dict(os.environ, {"COLUMNS": width}):
+                text = self.help_text()
+                self.assertIn("--bootstrap-model {UD-Q4_K_XL,Compact,IQ3_XXS}", text)
+                self.assertIn("UD-Q4_K_XL = Qwen4-35B-A3B UD-Q4_K_XL (default), Compact = Qwen4-35B-A3B Compact (the fast "
+                              "option), IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (kept only to reinstall it)", text)
+                self.assertNotIn("IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (default)", text)
+
+    def test_bootstrap_model_choices_come_from_bootstrap_models(self):
+        with mock.patch.object(bootstrap, "MODELS", (UD, COMPACT)):
+            self.assertIn("--bootstrap-model {UD-Q4_K_XL,Compact}", self.help_text())
+            with self.forbid_side_effects(), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit) as stop:
+                self.main("--bootstrap-check", "--bootstrap-model", "IQ3_XXS", "--data-dir", str(self.data))
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("invalid choice", err.getvalue())
+            with self.forbid_side_effects():
+                code, output = self.main("--bootstrap-check", "--bootstrap-model", "Compact", "--data-dir", str(self.data))
+            self.assertEqual((code, json.loads(output)["model"]), (0, COMPACT))
+
+    def test_unsupported_model_message_works_for_any_count(self):
+        for models, names in (((UD,), "UD-Q4_K_XL"), ((UD, COMPACT), "UD-Q4_K_XL or Compact"),
+                              ((UD, COMPACT, IQ3), "UD-Q4_K_XL, Compact or IQ3_XXS"),
+                              ((UD, COMPACT, IQ3, "Extra"), "UD-Q4_K_XL, Compact, IQ3_XXS or Extra")):
+            with self.subTest(models=models), mock.patch.object(bootstrap, "MODELS", models):
+                report = self.check("Ultra")
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["errors"], [f"The automatic profile installs only {names}."])
 
     def test_missing_target_is_not_created(self):
         target = self.base / "missing"

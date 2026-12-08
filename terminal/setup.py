@@ -14203,14 +14203,14 @@ def main() -> int:
             fail(f"{FEED_UNAVAILABLE[_peek('--family')]['title']} is {FEED_UNAVAILABLE[_peek('--family')]['reason']}")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     # Local fork: the strict bootstrap (terminal/bootstrap_setup.py, docs/BOOTSTRAP.md); the choices are bootstrap_setup.MODELS.
+    import bootstrap_setup                             # terminal/bootstrap_setup.py: ROOT is on sys.path
     bootstrap = ap.add_mutually_exclusive_group()
     bootstrap.add_argument("--bootstrap-check", action="store_true",
                            help="read-only JSON diagnostic for the conservative Windows 128K bootstrap (needs --data-dir)")
     bootstrap.add_argument("--bootstrap-install", action="store_true",
                            help="install that fixed profile without starting, migrating other installs or accepting risks")
-    ap.add_argument("--bootstrap-model", choices=["UD-Q4_K_XL", "Compact", "IQ3_XXS"],     # None = bootstrap_setup.DEFAULT_MODEL (UD-Q4_K_XL)
-                    help="with --bootstrap-check / --bootstrap-install: UD-Q4_K_XL = Qwen4-35B-A3B UD-Q4_K_XL (default), "
-                         "Compact = Qwen4-35B-A3B Compact, IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS")
+    ap.add_argument("--bootstrap-model", choices=list(bootstrap_setup.MODELS),     # None = bootstrap_setup.DEFAULT_MODEL (UD-Q4_K_XL)
+                    help="with --bootstrap-check / --bootstrap-install: " + bootstrap_setup.model_help())
     ap.add_argument("--family", choices=list(FAMILIES) + list(PREVIEW_FAMILIES) + list(HY4_FAMILIES) + list(INKLING_FAMILIES) + list(LING32_FAMILIES) + list(QWEN4_FAMILIES),
                     help="qwen = Qwen3.8-Flash-Next, swift = Swift 1.5, qwen36 = Qwen3.6-35B-A3B (pictures with --vision, "
                          "several requests at once with --parallel; docs/QWEN36.md), ornith = Ornith-1.5-35B-A3B (the same engine path; Q4_K_M / Q5_K_M / Q6_K / Q8_0), hy4-flash = Tencent Hy4-Flash (SQ-64 / SQ-96 / SQ-128), "
@@ -14414,7 +14414,6 @@ def main() -> int:
         allowed = {"--bootstrap-check", "--bootstrap-install", "--bootstrap-model", "--data-dir"}
         if any(v.startswith("-") and v.split("=", 1)[0] not in allowed for v in sys.argv[1:]):
             ap.error("bootstrap modes accept only --data-dir and --bootstrap-model; use normal setup for custom profiles")
-        import bootstrap_setup                         # terminal/bootstrap_setup.py: ROOT is on sys.path
         report = bootstrap_setup.check(sys.modules[__name__], a.data_dir, a.bootstrap_model or bootstrap_setup.DEFAULT_MODEL)
         if a.bootstrap_check:                          # read-only: nothing below runs
             print(json.dumps(report))

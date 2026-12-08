@@ -4,11 +4,12 @@ Used only by setup.py's --bootstrap-check / --bootstrap-install. Normal setup st
 recommendations. Nothing here downloads, installs or writes, except write_generated(), which setup calls for the two
 files a bootstrap install generates.
 
-Protocol 2 (0.2.x layout), three profiles: UD-Q4_K_XL (default) = Qwen4-35B-A3B UD-Q4_K_XL, Unsloth's GGUF (family
-qwen4-35b-a3b, pictures read on the CPU, MTP drafting on), Compact = Qwen4-35B-A3B Compact (pictures off, MTP drafting
-on), IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (family qwen, pictures off, int8 KV, low-RAM mode off). All: 131072 tokens of
-context, port 38181 on 127.0.0.1, one request at a time. setup.py lives in <checkout>/terminal, so the data folder must
-be a sibling of the checkout, not of terminal/.
+Protocol 2 (0.2.x layout), three profiles: UD-Q4_K_XL (the default) = Qwen4-35B-A3B UD-Q4_K_XL, Unsloth's GGUF (family
+qwen4-35b-a3b, pictures read on the CPU, MTP drafting on); Compact (the fast option) = Qwen4-35B-A3B Compact (pictures
+off, MTP drafting on); IQ3_XXS = Qwen3.8-Flash-Next IQ3_XXS (family qwen, pictures off, int8 KV, low-RAM mode off), kept
+only to reinstall it (a ~75.8 GB download). All: 131072 tokens of context, port 38181 on 127.0.0.1, one request at a
+time. setup.py lives in <checkout>/terminal, so the data folder must be a sibling of the checkout, not of terminal/.
+MODELS is the one list of profiles: setup's --bootstrap-model choices and help come from it.
 """
 from pathlib import Path
 import hashlib
@@ -26,18 +27,30 @@ PORT = 38181
 # IQ3_XXS 15.5 = a 16 GB card (measured on a 16 GB RTX 5070 Ti: 62 tok/s at 128K); Compact 11.5 = a 12 GB-class card.
 # RAM: UD-Q4_K_XL 60 GiB (with it loaded a 64 GB PC kept 7.2-7.8 GB free); IQ3_XXS uses setup's own
 # MODELS["IQ3_XXS"]["ram_gb"]; Compact 32 GiB (pack spill + PLE table + Windows; conservative, not upstream's minimum).
+# title: the profile in setup's --help. UD-Q4_K_XL's sizes come from setup's own build table (download_gb, prepared_gb).
 PROFILES = {
     "UD-Q4_K_XL": {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-ud-q4_k_xl", "min_vram_gib": 15.5, "min_ram_gib": 60,
-                   # setup's plan: the model (two shards, 38.9) + the MTP drafter built at install (1.0) + picture reader (0.9)
-                   "download_gb": 40.8},
+                   "title": "Qwen4-35B-A3B UD-Q4_K_XL"},
     "Compact": {"family": "qwen4-35b-a3b", "stem": "qwen4-35b-a3b-compact", "min_vram_gib": 11.5, "min_ram_gib": 32,
                 # model card (strata-engine/Qwen4-35B-A3B-Strata): pack + PLE Q8_0 (worst case) + MTP
-                "download_gb": 11.49 + 21.76 + 0.38},
-    "IQ3_XXS": {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5},
+                "download_gb": 11.49 + 21.76 + 0.38, "title": "Qwen4-35B-A3B Compact (the fast option)"},
+    "IQ3_XXS": {"family": "qwen", "stem": "iq3_xxs", "min_vram_gib": 15.5,
+                "title": "Qwen3.8-Flash-Next IQ3_XXS (kept only to reinstall it)"},
 }
 MODELS = tuple(PROFILES)
 DEFAULT_MODEL = "UD-Q4_K_XL"
 PRIVATE_KEYS = ("before_load", "mcp_servers", "api_key")
+
+
+def names(items):
+    """'A', 'A or B', 'A, B or C': any count."""
+    items = list(items)
+    return " or ".join([", ".join(items[:-1]), items[-1]]) if len(items) > 1 else "".join(items)
+
+
+def model_help():
+    """setup's --bootstrap-model help, from MODELS."""
+    return ", ".join(f"{m} = {PROFILES[m]['title']}" + (" (default)" if m == DEFAULT_MODEL else "") for m in MODELS)
 
 
 def min_ram_gib(s, model):
@@ -45,7 +58,19 @@ def min_ram_gib(s, model):
 
 
 def download_gb(s, model):
+    if model in s.qwen4_family.GGUF_BUILDS:            # setup's plan: the two shards, the picture reader, the drafter's tensors
+        return round(s.qwen4_gguf_download_gb(True, True, False, model), 2)
     return round(PROFILES[model].get("download_gb") or s.MODELS[model]["download_gb"], 2)
+
+
+def prepared_gb(s, model):
+    """The disk the install writes beyond download_gb (install_qwen4_gguf's own need): the prepared files (trunk view,
+    pack and drafter runtime: GGUF_QUANTS extra_gb) and the drafter runtime it counts while the fetched tensors are
+    still there. 0 for the other profiles (no estimate of their own)."""
+    if model in s.qwen4_family.GGUF_BUILDS:
+        F = s.qwen4_fit
+        return round(F.gguf_quant(model)["extra_gb"] + F.GGUF_MTP_BYTES / 1e9, 2)
+    return 0.0
 
 
 def generated_names(model):
@@ -60,9 +85,10 @@ def check(s, directory, model=DEFAULT_MODEL):
               "family": PROFILES[model]["family"] if model in PROFILES else None, "model": model,
               "context": CONTEXT, "port": PORT}
     if model not in MODELS:
-        errors.append(f"The automatic profile installs only {', '.join(MODELS[:-1])} or {MODELS[-1]}.")
+        errors.append(f"The automatic profile installs only {names(MODELS)}.")
         return report
     report["download_gb"] = download_gb(s, model)
+    report["prepared_gb"] = prepared_gb(s, model)          # free disk needed: download_gb + prepared_gb
     min_ram, min_vram = min_ram_gib(s, model), PROFILES[model]["min_vram_gib"]
     if os.environ.get("STRATA_SKIP_SHA256") == "1":
         errors.append("STRATA_SKIP_SHA256 disables engine verification; clear it before safe bootstrap.")
